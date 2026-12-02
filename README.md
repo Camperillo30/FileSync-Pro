@@ -14,9 +14,23 @@
 
 ## Descargar
 
-Descarga FileSync Pro para Windows 10/11 o Mac (Apple Silicon o Intel) desde la web: [claude.ai/artifact/7Pc89QFJihBon8PRmTnSno](https://claude.ai/artifact/7Pc89QFJihBon8PRmTnSno).
+Descarga FileSync Pro para Windows o Mac desde el **[sitio web](https://claude.ai/artifact/7Pc89QFJihBon8PRmTnSno#demo)**.
 
-La app todavía no tiene firma de código: en Windows, si aparece SmartScreen, haz clic en **Más información** → **Ejecutar de todas formas**; en Mac, aprueba el primer arranque en *Ajustes del Sistema > Privacidad y seguridad > Abrir igualmente*. ¿Dudas? Escribe por [WhatsApp](https://wa.me/573054139394) o a `filesyncpro@gmail.com`.
+¿Dudas? Escribe por [WhatsApp](https://wa.me/573054139394) o a `filesyncpro@gmail.com`.
+
+<details>
+<summary><b>Windows dice «Windows protegió su PC»</b></summary>
+
+FileSync Pro todavía no tiene firma de código, así que SmartScreen muestra ese aviso la primera vez. Haz clic en **Más información** → **Ejecutar de todas formas**. El instalador no pide permisos de administrador y al desinstalar no borra tu licencia ni tus datos.
+</details>
+
+<details>
+<summary><b>Mac dice que «no se puede abrir» o que es de un desarrollador no identificado</b></summary>
+
+1. Abre el .dmg (Apple Silicon para Mac M1 o posterior, Intel para los demás) y arrastra **FileSync Pro** a la carpeta **Aplicaciones**.
+2. Ábrelo una vez (aparecerá el aviso) y ciérralo.
+3. Ve a **Ajustes del Sistema → Privacidad y seguridad**, baja hasta el mensaje de FileSync Pro y pulsa **Abrir de todas formas**.
+</details>
 
 ## Funciones
 
