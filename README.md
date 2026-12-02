@@ -14,11 +14,7 @@
 
 ## Descargar
 
-| Sistema | Descarga |
-| --- | --- |
-| Windows 10 u 11 (instalador) | [`FileSync-Pro-Setup.exe`](https://github.com/Camperillo30/FileSync-Pro/releases/latest/download/FileSync-Pro-Setup.exe) |
-| Mac con Apple Silicon (M1 o posterior) | [`FileSync-Pro-macOS-AppleSilicon.dmg`](https://github.com/Camperillo30/FileSync-Pro/releases/latest/download/FileSync-Pro-macOS-AppleSilicon.dmg) |
-| Mac con Intel | [`FileSync-Pro-macOS-Intel.dmg`](https://github.com/Camperillo30/FileSync-Pro/releases/latest/download/FileSync-Pro-macOS-Intel.dmg) |
+Descarga FileSync Pro para Windows 10/11 o Mac (Apple Silicon o Intel) desde la web: [claude.ai/artifact/7Pc89QFJihBon8PRmTnSno](https://claude.ai/artifact/7Pc89QFJihBon8PRmTnSno).
 
 La app todavía no tiene firma de código: en Windows, si aparece SmartScreen, haz clic en **Más información** → **Ejecutar de todas formas**; en Mac, aprueba el primer arranque en *Ajustes del Sistema > Privacidad y seguridad > Abrir igualmente*. ¿Dudas? Escribe por [WhatsApp](https://wa.me/573054139394) o a `filesyncpro@gmail.com`.
 
@@ -94,7 +90,7 @@ Para comprobar el OCR de un ejecutable ya compilado: `--ocr-selftest` (debe term
 
 ### Publicar una versión
 
-Los enlaces de *Descargar* apuntan a `https://github.com/Camperillo30/FileSync-Pro/releases/latest/download/<archivo>`, que siempre lleva a la última versión publicada (las *pre-release* no cuentan como "última"). Los nombres de archivo son fijos: `FileSync-Pro-Setup.exe`, `FileSync-Pro-macOS-AppleSilicon.dmg` y `FileSync-Pro-macOS-Intel.dmg`.
+Los botones de descarga de la web apuntan a `https://github.com/Camperillo30/FileSync-Pro/releases/latest/download/<archivo>`, que siempre lleva a la última versión publicada (las *pre-release* no cuentan como "última"). Los nombres de archivo son fijos: `FileSync-Pro-Setup.exe`, `FileSync-Pro-macOS-AppleSilicon.dmg` y `FileSync-Pro-macOS-Intel.dmg`.
 
 1. Sube `APP_VERSION` en `Organizador.py` (por ejemplo a `3.2.0`) y haz *Commit and Push* en PyCharm.
 2. Crea la etiqueta en PyCharm (*Git > New Tag*): `v3.2.0` para una versión definitiva, o `v3.2.0-beta` (con guion) para una pre-release.
