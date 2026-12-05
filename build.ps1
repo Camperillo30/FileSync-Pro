@@ -82,6 +82,8 @@ if (Test-Path $localEnvPath) {
 $embeddedDesktopConfig = [ordered]@{
     FILESYNC_PRO_LICENSE_REDEEM_URL     = Get-ConfigValue -Key "FILESYNC_PRO_LICENSE_REDEEM_URL"
     FILESYNC_PRO_LICENSE_SIGNING_SECRET = Get-ConfigValue -Key "FILESYNC_PRO_LICENSE_SIGNING_SECRET"
+    # Clave PUBLICA RSA (opcional, ver docs/LICENCIAS_RSA.md). Es publica: puede ir en el .exe.
+    FILESYNC_PRO_LICENSE_PUBLIC_KEY     = Get-ConfigValue -Key "FILESYNC_PRO_LICENSE_PUBLIC_KEY"
     FILESYNC_PRO_DEFAULT_PLAN_CODE      = Get-ConfigValue -Key "FILESYNC_PRO_DEFAULT_PLAN_CODE" -Default "basica"
     WOMPI_SUBSCRIPTION_LINK_MAP         = Get-JsonObjectValue -RawValue (Get-ConfigValue -Key "WOMPI_SUBSCRIPTION_LINK_MAP" -Default "{}")
 }
@@ -500,4 +502,4 @@ if ($SkipOcr) {
 } else {
     Write-Host "OCR: incluido (Tesseract + idiomas spa y eng)."
     Write-Host "Comprobacion: Start-Process -Wait '$($exeInfo.FullName)' -ArgumentList '--ocr-selftest','ocr.txt'; Get-Content ocr.txt   (debe decir resultado=OK)"
-}
+}

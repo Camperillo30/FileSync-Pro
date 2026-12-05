@@ -1,0 +1,30 @@
+# Cambios
+
+## 3.3.0 (sin publicar)
+
+Implementación de la auditoría técnica del 4 de diciembre de 2026. Detalle y pruebas de cada punto en `PROGRESO_MEJORAS.md`.
+
+### Seguridad y datos
+- No se pueden organizar carpetas del sistema, de programas, la carpeta de usuario completa, la raíz del disco del sistema ni los datos de la app (B1).
+- Reorganizar una carpeta ya ordenada no renombra los archivos que ya están en su sitio (B2).
+- Un error con un archivo ya no detiene la organización (B3).
+- El diario anota cada movimiento antes de hacerlo y se sincroniza a disco por lotes (B9).
+- Deshacer conserva las copias modificadas, se puede reintentar y ya no cuenta como error los duplicados al copiar (B15).
+- En Windows se omiten archivos ocultos y de sistema (`desktop.ini`, `Thumbs.db`, `$RECYCLE.BIN`) (B14).
+- Licencias: la licencia local necesita la respuesta firmada del servidor para este equipo; se detecta el reloj atrasado; el código del correo ya no se guarda (B5). Verificación RSA opcional (B4). La URL de licencias exige HTTPS.
+- CSV y Excel neutralizan fórmulas (B8). Pillow 13 y pypdf 7, sin vulnerabilidades conocidas (B6).
+
+### Rendimiento
+- Escaneo, análisis, deshacer y revisión de licencia en segundo plano (B7, B10). Los hilos hablan con la ventana por una cola (B16).
+- Solo se calcula el hash de archivos de tamaño repetido, en bloques de 1 MB (B12).
+- «Detectar recibos» apagado por defecto y sin OCR en imágenes de más de 5 MB; tiempo estimado en la confirmación (B11).
+
+### Funciones nuevas
+- Facturas electrónicas DIAN (XML y .zip), dígito de verificación del NIT, edición de campos y exportación a Excel.
+- Vista previa, reglas propias, historial de las 5 últimas organizaciones y vigilancia de carpeta (Premium).
+- Aviso de versión nueva.
+
+### Código
+- `Organizador.py` se dividió en `filesync_core/` y `filesync_ui/` (de 6.675 a 6.115 líneas, aun con las funciones nuevas); reexporta lo movido.
+- Sin `datetime.utcnow()`, sin código muerto, UPX desactivado (B17–B19). Textos con tildes (B20).
+- CI con pruebas en Windows y Linux, `ruff` y `pip-audit`; Dependabot (B22). 156 pruebas automáticas.

@@ -50,14 +50,13 @@ cuarentena, borrado seguro) en `filesync_core/safety.py`.
 """
 
 import ctypes
-import csv
 import datetime as dt
 import hashlib
 import hmac
-import io
 import json
 import os
 import platform
+import queue
 import re
 import shutil
 import threading
@@ -66,7 +65,6 @@ import time
 import uuid
 import webbrowser
 import base64
-import logging
 from pathlib import Path
 from tkinter import filedialog, scrolledtext
 import tkinter as tk
@@ -79,24 +77,39 @@ from filesync_core.platform_compat import (
     IS_MAC,
     IS_WINDOWS,
     MAC_SCROLL_UNIT_PX,
-    app_data_root,
     contains_only_ds_store,
     find_bundled_tesseract,
     find_tesseract_cmd,
     is_inside_macos_package,
     mac_hardware_uuid,
-    scale_font_size,
     walk_files,
 )
+# Clases y datos que antes vivían en este archivo; se reexportan aquí para que
+# todo el código y las pruebas que los importan desde `Organizador` sigan igual.
+from filesync_core.almacenamiento import APP_NAME, LOGGER, get_app_storage_dir
+from filesync_core.extractor_facturas import InvoiceExtractor
+from filesync_core.organizador import MONTH_FOLDER_NAMES, ModernOrganizadorArchivos  # noqa: F401
+from filesync_core.recuperacion import (  # noqa: F401 - reexportados
+    PROCESS_JOURNAL_PREFIX,
+    PROCESS_MANIFEST_PREFIX,
+    PROCESS_STATE_FILE,
+    ProcessRecoveryManager,
+)
+from filesync_ui.dialogos import DialogosTema
+from filesync_ui.tema import TEMA_CLARO, TEMA_OSCURO, _fs, aplicar_barra_titulo
+from filesync_ui.widgets import TooltipCelda
+from filesync_core.facturas import nit_status, write_csv, write_xlsx
+from filesync_core.journal import undo_entries
+from filesync_core.rsa_verify import load_public_key_pem, verify_pkcs1_sha256
 from filesync_core.safety import (
     PathSafetyError,
     atomic_write_bytes,
-    atomic_write_json,
+    canonical,
     is_within,
+    protected_folder_reason,
     purge_quarantine,
     quarantine_file,
     quarantine_summary,
-    safe_unlink,
     validate_source_destination,
 )
 
@@ -396,10 +409,16 @@ def load_json_object_env(name: str):
 
 # --- Constantes globales de la app (nombre, planes, precios, regex, etc.) ---
 
-APP_NAME = "FileSync Pro"
-APP_VERSION = "3.2.0"
+APP_VERSION = "3.3.0"
+# Publicaciones de la app (para el aviso de versión nueva). La API pública de
+# GitHub permite 60 consultas por hora sin cuenta; la app consulta una vez al día.
+GITHUB_REPO = "Camperillo30/FileSync-Pro"
+GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=5"
+GITHUB_RELEASES_PAGE = f"https://github.com/{GITHUB_REPO}/releases"
 APP_AUTHOR = "S.C.A"
-LOGGER = logging.getLogger("filesync_pro")
+# Por encima de esta cantidad de archivos, la confirmación pide revisar el
+# origen con un aviso destacado (una carpeta equivocada se nota antes).
+UMBRAL_CORRIDA_GRANDE = 5000
 APP_ID = "miempresa.filesyncpro.desktop"
 # Los duplicados enviados a cuarentena que llevan MÁS de estos días se borran
 # solos al abrir la app (si la casilla de borrado automático está activa).
@@ -415,101 +434,15 @@ def obtener_aviso_derechos() -> str:
         "Software con licencia comercial: queda prohibida su copia, distribución "
         "o modificación sin autorización expresa del autor."
     )
-MONTH_FOLDER_NAMES = {
-    1: "01 - Enero",
-    2: "02 - Febrero",
-    3: "03 - Marzo",
-    4: "04 - Abril",
-    5: "05 - Mayo",
-    6: "06 - Junio",
-    7: "07 - Julio",
-    8: "08 - Agosto",
-    9: "09 - Septiembre",
-    10: "10 - Octubre",
-    11: "11 - Noviembre",
-    12: "12 - Diciembre",
-}
 
-# --- Paletas de color para el modo claro y el modo oscuro ---
-# Un solo diccionario por tema: `configurar_estilos` y los pocos widgets
-# tk "crudos" (canvas, barra de licencia, registro) leen sus colores de
-# aquí, así que agregar o ajustar un color se hace en un solo lugar y se
-# aplica igual en ambos temas.
-TEMA_CLARO = {
-    "bg_app": "#f4f6f8",
-    "bg_card": "#ffffff",
-    "bg_alt": "#f7fafc",
-    "bg_header": "#10233b",
-    "fg_header": "#ffffff",
-    "text_primary": "#10233b",
-    "text_secondary": "#607086",
-    "text_muted": "#2f4258",
-    "accent": "#0f5f8c",
-    "accent_hover": "#1b789f",
-    "accent_pressed": "#0b4c70",
-    "accent_disabled_bg": "#8ea8b8",
-    "accent_disabled_fg": "#eef4f7",
-    "btn_bg": "#ffffff",
-    "btn_bg_hover": "#f7fafc",
-    "btn_bg_pressed": "#e8eef2",
-    "btn_bg_disabled": "#dde4ea",
-    "btn_fg_disabled": "#6f7c8c",
-    "border": "#c6d0d8",
-    "border_hover": "#a6b8c4",
-    "entry_bg": "#ffffff",
-    "entry_fg": "#10233b",
-    "tree_bg": "#ffffff",
-    "tree_fg": "#10233b",
-    "tree_heading_bg": "#eef2f6",
-    "log_bg": "#f8fafc",
-    "log_exito": "#117a37",
-    "log_error": "#b42318",
-    "log_advertencia": "#b54708",
-    "log_info": "#175cd3",
-    "tutorial_bg": "#dff5ff",
-    "tutorial_fg": "#0f5f8c",
-    "scrollbar_trough": "#e7ebef",
-}
 
-TEMA_OSCURO = {
-    "bg_app": "#141b23",
-    "bg_card": "#1c2530",
-    "bg_alt": "#212b36",
-    "bg_header": "#0a121a",
-    "fg_header": "#eef2f6",
-    "text_primary": "#eef2f6",
-    "text_secondary": "#93a3b5",
-    "text_muted": "#c3ccd6",
-    "accent": "#4098d7",
-    "accent_hover": "#5cb1e8",
-    "accent_pressed": "#2f7fb3",
-    "accent_disabled_bg": "#334454",
-    "accent_disabled_fg": "#6c7c8c",
-    "btn_bg": "#1c2530",
-    "btn_bg_hover": "#243040",
-    "btn_bg_pressed": "#141b23",
-    "btn_bg_disabled": "#202932",
-    "btn_fg_disabled": "#5c6b7a",
-    "border": "#2c3a49",
-    "border_hover": "#3d4f61",
-    "entry_bg": "#212b36",
-    "entry_fg": "#eef2f6",
-    "tree_bg": "#1c2530",
-    "tree_fg": "#eef2f6",
-    "tree_heading_bg": "#212b36",
-    "log_bg": "#10161d",
-    "log_exito": "#3ecf7e",
-    "log_error": "#ff6b5e",
-    "log_advertencia": "#f5a55a",
-    "log_info": "#5cb1e8",
-    "tutorial_bg": "#17324a",
-    "tutorial_fg": "#5cb1e8",
-    "scrollbar_trough": "#1a232c",
-}
 # Licencias por código de activación (Make): URL del webhook de canje y secreto con el que Make firma
 # cada respuesta. Ambos viajan en desktop_runtime_config.json (lo genera build.ps1 desde el .env).
 LICENSE_REDEEM_URL = os.getenv("FILESYNC_PRO_LICENSE_REDEEM_URL", "").strip()
 LICENSE_SIGNING_SECRET = os.getenv("FILESYNC_PRO_LICENSE_SIGNING_SECRET", "").strip()
+# Clave PÚBLICA del servidor de firmas RSA (opcional; ver docs/LICENCIAS_RSA.md).
+# En el .env se escribe en una sola línea con "\n" donde van los saltos.
+LICENSE_PUBLIC_KEY = os.getenv("FILESYNC_PRO_LICENSE_PUBLIC_KEY", "").replace("\\n", "\n").strip()
 DEFAULT_PLAN_CODE = "basica"
 DEFAULT_SUBSCRIPTION_PLAN_CODE = os.getenv("FILESYNC_PRO_DEFAULT_PLAN_CODE", DEFAULT_PLAN_CODE).strip().lower() or DEFAULT_PLAN_CODE
 # Modo desarrollador: SOLO al ejecutar desde el código fuente (nunca en el .exe/.app).
@@ -541,7 +474,6 @@ PLAN_PRICING_COP = {
     "pro": {"mensual": 33900},
     "premium": {"mensual": 59900},
 }
-TRIAL_DAYS = 0  # Días de prueba gratuita antes de exigir licencia (0 = sin periodo de prueba).
 # --- Demo única (para quien todavía no tiene licencia) ---
 # Desbloquea todas las funciones (como Premium) UNA sola vez por equipo, durante 24 horas
 # y con un tope de archivos organizados y de facturas extraídas. Solo cuenta lo que salió bien: los
@@ -586,6 +518,7 @@ PLAN_FEATURES = {
         "type_filter": False,
         "monthly_use_limit": 3,
         "undo_organization": False,
+        "watch_folder": False,
     },
     "pro": {
         "remove_duplicates": True,
@@ -593,6 +526,7 @@ PLAN_FEATURES = {
         "type_filter": True,
         "monthly_use_limit": 10,
         "undo_organization": True,
+        "watch_folder": False,
     },
     "premium": {
         "remove_duplicates": True,
@@ -600,6 +534,8 @@ PLAN_FEATURES = {
         "type_filter": True,
         "monthly_use_limit": None,
         "undo_organization": True,
+        # Organizar sola una carpeta vigilada: solo con usos ilimitados.
+        "watch_folder": True,
     },
 }
 # Acceso "sin restricciones": lo que se desbloquea en modo desarrollador
@@ -610,16 +546,11 @@ FULL_FEATURE_ACCESS = {
     "type_filter": True,
     "monthly_use_limit": None,
     "undo_organization": True,
+    "watch_folder": True,
 }
 
-# Nombres de archivos usados por ProcessRecoveryManager para poder reanudar
-# una organización interrumpida (ver esa clase más abajo).
-PROCESS_STATE_FILE = "process_state.json"
-PROCESS_MANIFEST_PREFIX = "process_manifest_"
-PROCESS_JOURNAL_PREFIX = "process_journal_"
 
 
-_fs = scale_font_size  # Tamaño de fuente ajustado a la plataforma (en Windows no cambia nada).
 
 if IS_WINDOWS:
     try:
@@ -638,191 +569,10 @@ if IS_WINDOWS:
 # Los selectores de archivos/carpetas (`filedialog`) siguen siendo los del sistema operativo,
 # que en Windows y macOS ya salen en el idioma del sistema.
 
-def aplicar_barra_titulo(ventana, oscuro):
-    """En Windows 10/11 pinta la barra de título de `ventana` en oscuro o claro
-    (atributo DWMWA_USE_IMMERSIVE_DARK_MODE de DWM). En otros sistemas, o si
-    Windows no lo admite, no hace nada."""
-    if not IS_WINDOWS:
-        return
-    try:
-        ventana.update_idletasks()
-        hwnd = ctypes.windll.user32.GetParent(ventana.winfo_id()) or ventana.winfo_id()
-        valor = ctypes.c_int(1 if oscuro else 0)
-        for atributo in (20, 19):  # 20 en Windows 10 20H1+ y 11; 19 en versiones anteriores.
-            if ctypes.windll.dwmapi.DwmSetWindowAttribute(
-                hwnd, atributo, ctypes.byref(valor), ctypes.sizeof(valor)
-            ) == 0:
-                break
-    except Exception:
-        pass
 
 
-class DialogosTema:
-    """Cuadros de diálogo modales con la paleta de la app, en español.
 
-    La ventana principal registra en `paleta` una función que devuelve el
-    diccionario de colores activo (`TEMA_CLARO` o `TEMA_OSCURO`); si no hay
-    ninguna registrada se usa el tema claro."""
 
-    paleta = None  # Función sin argumentos que devuelve la paleta activa.
-
-    # Ícono de cada tipo de aviso: (símbolo, clave de color en la paleta).
-    _ICONOS = {
-        "info": ("i", "accent"),
-        "warning": ("!", "log_advertencia"),
-        "error": ("✕", "log_error"),
-        "question": ("?", "accent"),
-    }
-
-    @classmethod
-    def _colores(cls):
-        try:
-            return cls.paleta() if cls.paleta else TEMA_CLARO
-        except Exception:
-            return TEMA_CLARO
-
-    @classmethod
-    def _crear_ventana(cls, title, parent):
-        parent = parent or tk._default_root
-        paleta = cls._colores()
-        dialog = tk.Toplevel(parent)
-        dialog.withdraw()
-        dialog.title(title or APP_NAME)
-        dialog.configure(bg=paleta["bg_app"])
-        dialog.resizable(False, False)
-        if parent is not None and parent.winfo_viewable():
-            dialog.transient(parent)
-        aplicar_barra_titulo(dialog, paleta is TEMA_OSCURO)
-        wrapper = ttk.Frame(dialog, padding=(20, 18, 20, 16))
-        wrapper.pack(fill=tk.BOTH, expand=True)
-        return parent, dialog, wrapper, paleta
-
-    @staticmethod
-    def _dibujar_icono(contenedor, tipo, paleta):
-        simbolo, clave = DialogosTema._ICONOS.get(tipo, DialogosTema._ICONOS["info"])
-        lado = _fs(34)
-        icono = tk.Canvas(
-            contenedor, width=lado, height=lado, highlightthickness=0, bd=0, bg=paleta["bg_app"]
-        )
-        icono.create_oval(1, 1, lado - 1, lado - 1, fill=paleta[clave], outline=paleta[clave])
-        icono.create_text(
-            lado / 2, lado / 2, text=simbolo, fill="#ffffff", font=(FONT_UI, _fs(13), "bold")
-        )
-        icono.pack(side=tk.LEFT, anchor=tk.N, padx=(0, 14))
-
-    @staticmethod
-    def _mostrar_modal(parent, dialog, foco):
-        dialog.update_idletasks()
-        ancho, alto = dialog.winfo_reqwidth(), dialog.winfo_reqheight()
-        if parent is not None and parent.winfo_viewable():
-            x = parent.winfo_rootx() + max((parent.winfo_width() - ancho) // 2, 0)
-            y = parent.winfo_rooty() + max((parent.winfo_height() - alto) // 3, 0)
-        else:
-            x = max((dialog.winfo_screenwidth() - ancho) // 2, 0)
-            y = max((dialog.winfo_screenheight() - alto) // 3, 0)
-        dialog.geometry(f"+{x}+{y}")
-        dialog.deiconify()
-        dialog.lift()
-        try:
-            dialog.grab_set()
-        except tk.TclError:
-            pass  # Otra ventana ya tiene el foco exclusivo; el diálogo igual queda encima.
-        foco.focus_set()
-        dialog.wait_window()
-
-    @classmethod
-    def _aviso(cls, tipo, title, message, parent=None, botones=(("Aceptar", True),), **_ignorado):
-        """Muestra un aviso con uno o varios botones y devuelve el valor del
-        botón pulsado (el del último botón si se cierra con la X o Escape)."""
-        parent, dialog, wrapper, paleta = cls._crear_ventana(title, parent)
-        cuerpo = ttk.Frame(wrapper)
-        cuerpo.pack(fill=tk.BOTH, expand=True)
-        cls._dibujar_icono(cuerpo, tipo, paleta)
-        ttk.Label(
-            cuerpo, text=str(message or ""), wraplength=_fs(400), justify=tk.LEFT, font=(FONT_UI, _fs(10))
-        ).pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-
-        resultado = {"valor": botones[-1][1]}
-        acciones = ttk.Frame(wrapper)
-        acciones.pack(fill=tk.X, pady=(18, 0))
-
-        def elegir(valor):
-            resultado["valor"] = valor
-            dialog.destroy()
-
-        principal = None
-        # Se empacan de derecha a izquierda: el primer botón (la acción principal) queda a la derecha.
-        for i, (texto, valor) in enumerate(reversed(botones)):
-            es_principal = i == len(botones) - 1
-            boton = ttk.Button(
-                acciones,
-                text=texto,
-                command=lambda v=valor: elegir(v),
-                style="Primary.TButton" if es_principal else "Secondary.TButton",
-            )
-            boton.pack(side=tk.RIGHT, padx=(8, 0))
-            if es_principal:
-                principal = boton
-
-        dialog.protocol("WM_DELETE_WINDOW", lambda: elegir(botones[-1][1]))
-        dialog.bind("<Escape>", lambda _: elegir(botones[-1][1]))
-        dialog.bind("<Return>", lambda _: elegir(botones[0][1]))
-        cls._mostrar_modal(parent, dialog, principal)
-        return resultado["valor"]
-
-    @classmethod
-    def showinfo(cls, title=None, message=None, **opciones):
-        cls._aviso("info", title, message, **opciones)
-        return "ok"
-
-    @classmethod
-    def showwarning(cls, title=None, message=None, **opciones):
-        cls._aviso("warning", title, message, **opciones)
-        return "ok"
-
-    @classmethod
-    def showerror(cls, title=None, message=None, **opciones):
-        cls._aviso("error", title, message, **opciones)
-        return "ok"
-
-    @classmethod
-    def askyesno(cls, title=None, message=None, icon="question", **opciones):
-        """Pregunta con botones "Sí" / "No". Devuelve True o False."""
-        tipo = icon if icon in cls._ICONOS else "question"
-        return bool(cls._aviso(tipo, title, message, botones=(("Sí", True), ("No", False)), **opciones))
-
-    @classmethod
-    def askstring(cls, title=None, prompt=None, parent=None, initialvalue="", show=None, **_ignorado):
-        """Pide un texto con botones "Aceptar" / "Cancelar". Devuelve el texto
-        escrito, o None si se cancela (igual que `simpledialog.askstring` de Tkinter)."""
-        parent, dialog, wrapper, paleta = cls._crear_ventana(title, parent)
-        ttk.Label(
-            wrapper, text=str(prompt or ""), wraplength=_fs(420), justify=tk.LEFT, font=(FONT_UI, _fs(10))
-        ).pack(anchor=tk.W, pady=(0, 10))
-        valor = tk.StringVar(value=initialvalue or "")
-        entrada = ttk.Entry(wrapper, textvariable=valor, width=48, show=show or "")
-        entrada.pack(fill=tk.X)
-
-        resultado = {"texto": None}
-        acciones = ttk.Frame(wrapper)
-        acciones.pack(fill=tk.X, pady=(16, 0))
-
-        def aceptar():
-            resultado["texto"] = valor.get()
-            dialog.destroy()
-
-        def cancelar():
-            dialog.destroy()
-
-        ttk.Button(acciones, text="Cancelar", command=cancelar, style="Secondary.TButton").pack(side=tk.RIGHT)
-        ttk.Button(acciones, text="Aceptar", command=aceptar, style="Primary.TButton").pack(
-            side=tk.RIGHT, padx=(0, 8)
-        )
-        dialog.protocol("WM_DELETE_WINDOW", cancelar)
-        dialog.bind("<Return>", lambda _: aceptar())
-        dialog.bind("<Escape>", lambda _: cancelar())
-        cls._mostrar_modal(parent, dialog, entrada)
-        return resultado["texto"]
 
 
 class LicensingError(Exception):
@@ -830,20 +580,6 @@ class LicensingError(Exception):
     validación, límites de uso, etc.)."""
 
 
-def get_app_storage_dir():
-    """Carpeta donde la app guarda sus datos privados (licencia, estado de
-    procesos, logs): `%APPDATA%\\FileSync Pro` en Windows,
-    `~/Library/Application Support/FileSync Pro` en macOS, o la carpeta
-    personal del usuario si `APPDATA` no está definida. También configura,
-    la primera vez, el logging a archivo (`filesync_pro.log`)."""
-    base_dir = app_data_root() / APP_NAME
-    base_dir.mkdir(parents=True, exist_ok=True)
-    if not LOGGER.handlers:
-        handler = logging.FileHandler(base_dir / "filesync_pro.log", encoding="utf-8")
-        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
-        LOGGER.addHandler(handler)
-        LOGGER.setLevel(logging.INFO)
-    return base_dir
 
 
 def _archivo_preferencias():
@@ -878,844 +614,8 @@ def guardar_preferencias(data):
         pass
 
 
-class ModernOrganizadorArchivos:
-    """Lógica de organización de archivos.
 
-    Esta clase no toca la interfaz gráfica ni mueve archivos por sí misma:
-    solo decide cosas (a qué categoría pertenece un archivo, en qué carpeta
-    de fecha debería ir, si dos archivos son duplicados por su hash, si una
-    imagen parece un recibo/factura, qué nombre único usar si ya existe un
-    archivo con ese nombre en el destino...). Quien realmente copia/mueve
-    los archivos usando esta información es `ModernOrganizadorGUI`.
-    """
 
-    def __init__(self):
-        # Mapa de categoría -> lista de extensiones que pertenecen a ella.
-        # "Recibos" se deja vacío a propósito: no se detecta por extensión,
-        # sino por contenido (ver `es_recibo`) cuando la detección de
-        # recibos está activada.
-        self.categorias = {
-            "Recibos": [],
-            "Imagenes": [".jpg", ".jpeg", ".png", ".gif", ".bmp", ".tiff", ".svg", ".webp", ".ico"],
-            "Documentos": [".pdf", ".doc", ".docx", ".txt", ".rtf", ".odt", ".xls", ".xlsx", ".ppt", ".pptx", ".csv"],
-            "Audio": [".mp3", ".wav", ".flac", ".aac", ".ogg", ".m4a", ".wma", ".mid", ".midi"],
-            "Video": [".mp4", ".avi", ".mov", ".mkv", ".flv", ".wmv", ".mpeg", ".mpg", ".webm"],
-            "Comprimidos": [".zip", ".rar", ".7z", ".tar", ".gz", ".bz2"],
-            "Ejecutables": [".exe", ".msi", ".app", ".sh", ".bat", ".cmd"],
-            "Codigo": [".py", ".java", ".cpp", ".c", ".js", ".html", ".css", ".php", ".rb", ".pl", ".json", ".xml"],
-            "Sistema": [".dll", ".sys", ".ini", ".cfg", ".log", ".bak"],
-            "Datos": [".db", ".sqlite", ".mdb", ".accdb", ".csv"],
-            "Diseno": [".psd", ".ai", ".eps", ".indd", ".xd", ".fig", ".sketch"],
-            "eBooks": [".epub", ".mobi", ".azw", ".azw3"],
-            "Otros": [],
-        }
-        self.categorias_ui = {
-            "Imagenes": "Imágenes",
-            "Video": "Vídeo",
-            "Codigo": "Código",
-            "Diseno": "Diseño",
-        }
-        self.image_extensions = set(self.categorias["Imagenes"])
-        # Palabras que, si aparecen en el nombre del archivo o su carpeta,
-        # bastan por sí solas para marcarlo como recibo/factura.
-        self.receipt_keywords = (
-            "recibo",
-            "receipt",
-            "factura",
-            "invoice",
-            "ticket",
-            "boleta",
-            "comprobante",
-            "pago",
-            "payment",
-        )
-        # Palabras "fuertes": si el OCR encuentra varias de estas en el
-        # texto de la imagen, es buena señal de que es un recibo.
-        self.receipt_primary_keywords = (
-            "recibo",
-            "receipt",
-            "factura",
-            "invoice",
-            "ticket",
-            "boleta",
-            "comprobante",
-            "subtotal",
-            "total",
-            "iva",
-            "nit",
-        )
-        # Palabras "débiles": por sí solas no bastan, pero suman puntos
-        # junto con las palabras primarias (ver la fórmula en `es_recibo`).
-        self.receipt_secondary_keywords = (
-            "fecha",
-            "hora",
-            "transaccion",
-            "autorizacion",
-            "cliente",
-            "cajero",
-            "efectivo",
-            "tarjeta",
-            "debito",
-            "credito",
-            "cantidad",
-            "precio",
-            "pagado",
-            "gracias por su compra",
-        )
-        self.receipt_amount_pattern = re.compile(r"(cop|usd|eur|mxn|ars|clp|\$)\s*\d", re.IGNORECASE)  # ¿hay un monto con moneda?
-        self.receipt_date_pattern = re.compile(r"\b\d{1,4}[\/\-:]\d{1,2}[\/\-:]\d{1,4}\b")  # ¿hay algo con forma de fecha?
-        # Dos formas de fecha que se buscan dentro del NOMBRE del archivo:
-        # AAAA-MM-DD (y variantes con "_" o ".") o DD-MM-AAAA.
-        self.filename_date_patterns = (
-            re.compile(r"(?P<year>19\d{2}|20\d{2})[-_\.]?(?P<month>0[1-9]|1[0-2])[-_\.]?(?P<day>0[1-9]|[12]\d|3[01])"),
-            re.compile(r"(?P<day>0[1-9]|[12]\d|3[01])[-_\.](?P<month>0[1-9]|1[0-2])[-_\.](?P<year>19\d{2}|20\d{2})"),
-        )
-        # Tabla para quitar tildes/ñ al comparar texto (ver `_normalizar_texto`).
-        self._text_translation = str.maketrans(
-            {
-                "á": "a",
-                "é": "e",
-                "í": "i",
-                "ó": "o",
-                "ú": "u",
-                "ü": "u",
-                "ñ": "n",
-            }
-        )
-        self._exif_tag_ids = {}
-        if ExifTags is not None:
-            self._exif_tag_ids = {str(name): tag_id for tag_id, name in ExifTags.TAGS.items()}
-        # Cachés en memoria (por ruta de archivo) para no repetir trabajo
-        # costoso (OCR, lectura EXIF) si se consulta el mismo archivo varias
-        # veces durante una misma organización.
-        self._receipt_detection_cache = {}
-        self._date_reference_cache = {}
-        self._ocr_text_cache = {}
-        self.hashes_archivos = {}  # hash SHA-256 -> ruta del primer archivo visto con ese contenido (detecta duplicados).
-        self.estadisticas = self._nuevas_estadisticas()
-
-    @staticmethod
-    def _nuevas_estadisticas():
-        """Diccionario "en blanco" para llevar la cuenta de una corrida:
-        cuántos archivos había, cuántos se procesaron, cuántos duplicados y
-        errores hubo, y qué categorías se usaron."""
-        return {
-            "total_archivos": 0,
-            "procesados": 0,
-            "duplicados": 0,
-            "errores": 0,
-            "carpetas_vacias_eliminadas": 0,
-            "archivos_vacios": [],  # Rutas de archivos de 0 bytes encontrados (se avisa al final).
-            "categorias_usadas": set(),
-        }
-
-    def reset(self):
-        """Limpia cachés y estadísticas para empezar una organización nueva
-        desde cero (se llama antes de cada corrida)."""
-        self._receipt_detection_cache = {}
-        self._date_reference_cache = {}
-        self._ocr_text_cache = {}
-        self.hashes_archivos = {}
-        self.estadisticas = self._nuevas_estadisticas()
-
-    def calcular_hash_archivo(self, ruta_archivo):
-        """Calcula el hash SHA-256 del contenido de un archivo, leyéndolo
-        en bloques de 4 KB (para no cargar archivos grandes enteros en
-        memoria). Dos archivos con el mismo hash tienen el mismo contenido
-        byte a byte; así es como se detectan duplicados. Devuelve `None`
-        si el archivo no se puede leer."""
-        hash_obj = hashlib.sha256()
-        try:
-            with open(ruta_archivo, "rb") as archivo:
-                for bloque in iter(lambda: archivo.read(4096), b""):
-                    hash_obj.update(bloque)
-            return hash_obj.hexdigest()
-        except OSError:
-            return None
-
-    def es_imagen(self, extension):
-        """True si la extensión (por ejemplo `.jpg`) corresponde a una
-        imagen conocida."""
-        return extension.lower() in self.image_extensions
-
-    def obtener_categoria(self, extension, nombre_archivo="", ruta_archivo=None, detectar_recibos=False):
-        """Decide a qué categoría pertenece un archivo.
-
-        Orden de decisión:
-        1. Si la detección de recibos está activada y es una imagen que
-           parece un recibo/factura -> "Recibos".
-        2. Si su extensión está en el mapa `self.categorias` -> esa
-           categoría.
-        3. Si no, se intenta adivinar por palabras clave en el nombre
-           (instaladores, licencias/readme, copias de seguridad...).
-        4. Si nada aplica -> "Otros".
-        """
-        extension = extension.lower()
-        if detectar_recibos and ruta_archivo is not None and self.es_imagen(extension) and self.es_recibo(ruta_archivo, nombre_archivo):
-            return "Recibos"
-        for categoria, extensiones in self.categorias.items():
-            if extension in extensiones:
-                return categoria
-
-        nombre_lower = nombre_archivo.lower()
-        if any(word in nombre_lower for word in ["setup", "install", "installer"]):
-            return "Ejecutables"
-        if any(word in nombre_lower for word in ["readme", "license", "changelog"]):
-            return "Documentos"
-        if any(word in nombre_lower for word in ["backup", "old", "copy"]):
-            return "Sistema"
-        return "Otros"
-
-    def obtener_nombre_categoria_ui(self, categoria):
-        """Nombre "bonito" de la categoría para mostrar en pantalla (por
-        ejemplo "Codigo" -> "Código"); si no hay traducción, devuelve el
-        nombre interno tal cual."""
-        return self.categorias_ui.get(categoria, categoria)
-
-    def construir_ruta_destino(
-        self,
-        destino_base,
-        ruta_archivo,
-        organizar_por_categoria=True,
-        organizar_por_fecha=True,
-        detectar_recibos=False,
-    ):
-        """Calcula la carpeta de destino final para un archivo, combinando
-        (según lo que esté activado) año/mes de la fecha de referencia y
-        categoría. Por ejemplo: `destino/2024/03 - Marzo/Imagenes/`.
-        Devuelve tanto la categoría detectada como la ruta completa."""
-        categoria = self.obtener_categoria(
-            ruta_archivo.suffix,
-            ruta_archivo.name,
-            ruta_archivo=ruta_archivo,
-            detectar_recibos=detectar_recibos,
-        )
-        ruta_destino = Path(destino_base)
-        if organizar_por_fecha:
-            fecha_referencia = self.obtener_fecha_referencia(ruta_archivo)
-            ruta_destino = ruta_destino / str(fecha_referencia.year) / self.formatear_carpeta_mes(fecha_referencia)
-        if organizar_por_categoria:
-            ruta_destino = ruta_destino / categoria
-        return categoria, ruta_destino
-
-    @staticmethod
-    def formatear_carpeta_mes(fecha_referencia):
-        """Nombre de la subcarpeta del mes, por ejemplo "03 - Marzo"."""
-        return MONTH_FOLDER_NAMES.get(fecha_referencia.month, f"{fecha_referencia.month:02d}")
-
-    def obtener_fecha_referencia(self, ruta_archivo):
-        """Fecha que se usa para decidir en qué carpeta año/mes va el
-        archivo. Se intenta en este orden (y se cachea el resultado):
-        1. Fecha EXIF de la foto (si es una imagen con esos metadatos).
-        2. Fecha detectada en el propio nombre del archivo.
-        3. Fecha de última modificación del archivo en disco.
-        4. Si todo falla, la fecha/hora actual.
-        """
-        cache_key = str(ruta_archivo)
-        if cache_key in self._date_reference_cache:
-            return self._date_reference_cache[cache_key]
-
-        fecha_referencia = None
-        if self.es_imagen(ruta_archivo.suffix):
-            fecha_referencia = self._extraer_fecha_exif(ruta_archivo)
-        if fecha_referencia is None:
-            fecha_referencia = self._extraer_fecha_desde_nombre(ruta_archivo.stem)
-        if fecha_referencia is None:
-            try:
-                fecha_referencia = dt.datetime.fromtimestamp(ruta_archivo.stat().st_mtime)
-            except OSError:
-                fecha_referencia = dt.datetime.now()
-        self._date_reference_cache[cache_key] = fecha_referencia
-        return fecha_referencia
-
-    def _extraer_fecha_exif(self, ruta_archivo):
-        """Intenta leer la fecha en que se tomó la foto desde sus metadatos
-        EXIF (`DateTimeOriginal`, luego `DateTimeDigitized`, luego
-        `DateTime`, en ese orden de preferencia). Devuelve `None` si no hay
-        Pillow instalado, no es imagen, o no tiene esos metadatos."""
-        if Image is None or not self.es_imagen(ruta_archivo.suffix):
-            return None
-        try:
-            with Image.open(ruta_archivo) as imagen:
-                exif_data = imagen.getexif()
-        except (OSError, ValueError, UnidentifiedImageError):
-            return None
-        if not exif_data:
-            return None
-
-        for tag_name in ("DateTimeOriginal", "DateTimeDigitized", "DateTime"):
-            tag_id = self._exif_tag_ids.get(tag_name)
-            if tag_id is None:
-                continue
-            fecha = self._parsear_fecha_candidata(exif_data.get(tag_id))
-            if fecha is not None:
-                return fecha
-        return None
-
-    def _extraer_fecha_desde_nombre(self, nombre_archivo):
-        """Busca una fecha con forma AAAA-MM-DD o DD-MM-AAAA dentro del
-        nombre del archivo (por ejemplo `factura_2024-03-15.pdf`)."""
-        for patron in self.filename_date_patterns:
-            match = patron.search(nombre_archivo)
-            if not match:
-                continue
-            try:
-                return dt.datetime(
-                    int(match.group("year")),
-                    int(match.group("month")),
-                    int(match.group("day")),
-                )
-            except ValueError:
-                continue
-        return None
-
-    @staticmethod
-    def _parsear_fecha_candidata(raw_value):
-        """Convierte un valor EXIF crudo (texto o bytes, en varios formatos
-        posibles de fecha/hora) en un `datetime` de Python, o `None` si no
-        se pudo interpretar de ninguna forma conocida."""
-        if not raw_value:
-            return None
-        if isinstance(raw_value, bytes):
-            for encoding in ("utf-8", "latin-1"):
-                try:
-                    raw_value = raw_value.decode(encoding)
-                    break
-                except UnicodeDecodeError:
-                    continue
-            else:
-                return None
-
-        texto = str(raw_value).strip()
-        if not texto:
-            return None
-        texto = texto.replace("T", " ")
-        if len(texto) >= 19:
-            candidato = texto[:19]
-            for formato in ("%Y:%m:%d %H:%M:%S", "%Y-%m-%d %H:%M:%S"):
-                try:
-                    return dt.datetime.strptime(candidato, formato)
-                except ValueError:
-                    continue
-        for formato in ("%Y:%m:%d", "%Y-%m-%d"):
-            try:
-                return dt.datetime.strptime(texto[:10], formato)
-            except ValueError:
-                continue
-        return None
-
-    def es_recibo(self, ruta_archivo, nombre_archivo=""):
-        """Decide si una imagen es probablemente un recibo/factura.
-
-        Primero revisa si el nombre del archivo o de su carpeta ya lo
-        delata (por ejemplo "factura_super.jpg"). Si no, y hay OCR
-        disponible, extrae el texto de la imagen y aplica una fórmula de
-        puntaje: 2 o más palabras "primarias" (total, IVA, NIT...), o 1
-        primaria más 2 secundarias / un monto con moneda / algo con forma
-        de fecha. El resultado se guarda en caché por archivo.
-        """
-        cache_key = str(ruta_archivo)
-        if cache_key in self._receipt_detection_cache:
-            return self._receipt_detection_cache[cache_key]
-
-        if not self.es_imagen(ruta_archivo.suffix):
-            self._receipt_detection_cache[cache_key] = False
-            return False
-
-        texto_base = self._normalizar_texto(f"{ruta_archivo.parent.name} {nombre_archivo or ruta_archivo.name}")
-        if any(keyword in texto_base for keyword in self.receipt_keywords):
-            self._receipt_detection_cache[cache_key] = True
-            return True
-
-        texto_ocr = self._extraer_texto_imagen(ruta_archivo)
-        if not texto_ocr:
-            self._receipt_detection_cache[cache_key] = False
-            return False
-
-        primarias = sum(1 for keyword in self.receipt_primary_keywords if keyword in texto_ocr)
-        secundarias = sum(1 for keyword in self.receipt_secondary_keywords if keyword in texto_ocr)
-        tiene_importe = bool(self.receipt_amount_pattern.search(texto_ocr))
-        tiene_fecha = bool(self.receipt_date_pattern.search(texto_ocr))
-        es_recibo = primarias >= 2 or (primarias >= 1 and (secundarias >= 2 or tiene_importe or tiene_fecha))
-        self._receipt_detection_cache[cache_key] = es_recibo
-        return es_recibo
-
-    def _extraer_texto_imagen(self, ruta_archivo):
-        """Ejecuta OCR (Tesseract, español+inglés) sobre una imagen y
-        devuelve el texto reconocido, normalizado. Antes de reconocer,
-        convierte la imagen a escala de grises y la agranda si es pequeña
-        (el OCR funciona mejor con imágenes de al menos ~1600px de lado),
-        lo cual mejora la precisión sin modificar el archivo original.
-        Cualquier error (imagen corrupta, Tesseract no instalado, etc.) se
-        traduce simplemente en texto vacío. Resultado cacheado por archivo.
-        """
-        cache_key = str(ruta_archivo)
-        if cache_key in self._ocr_text_cache:
-            return self._ocr_text_cache[cache_key]
-        if Image is None or pytesseract is None:
-            self._ocr_text_cache[cache_key] = ""
-            return ""
-
-        try:
-            with Image.open(ruta_archivo) as imagen:
-                procesada = imagen.convert("L")
-                ancho, alto = procesada.size
-                lado_mayor = max(ancho, alto, 1)
-                if lado_mayor < 1600:
-                    factor = max(1, round(1600 / lado_mayor))
-                    if factor > 1:
-                        procesada = procesada.resize((ancho * factor, alto * factor))
-                texto = pytesseract.image_to_string(procesada, lang="spa+eng")
-        except Exception:
-            texto = ""
-
-        texto_normalizado = self._normalizar_texto(texto)
-        self._ocr_text_cache[cache_key] = texto_normalizado
-        return texto_normalizado
-
-    def _normalizar_texto(self, valor):
-        """Pasa un texto a minúsculas, sin espacios sobrantes y sin
-        tildes/ñ, para que las comparaciones de palabras clave no dependan
-        de cómo estén escritas exactamente."""
-        return str(valor or "").strip().lower().translate(self._text_translation)
-
-    def generar_nombre_unico(self, ruta_destino, nombre_original):
-        """Si `nombre_original` ya existe en `ruta_destino`, genera un
-        nombre alternativo agregando una marca de tiempo (y un contador si
-        hiciera falta), para nunca sobrescribir un archivo existente."""
-        nombre_base = Path(nombre_original).stem
-        extension = Path(nombre_original).suffix
-        candidato = ruta_destino / nombre_original
-        if not candidato.exists():
-            return candidato
-
-        timestamp = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
-        contador = 0
-        while True:
-            sufijo = f"_{timestamp}" if contador == 0 else f"_{timestamp}_{contador}"
-            candidato = ruta_destino / f"{nombre_base}{sufijo}{extension}"
-            if not candidato.exists():
-                return candidato
-            contador += 1
-
-    @staticmethod
-    def clave_orden_personalizada(nombre_archivo):
-        """Clave de ordenamiento para listar archivos: los que empiezan
-        con número van primero y se ordenan numéricamente (para que
-        "2.txt" quede antes que "10.txt", en vez de orden alfabético puro);
-        el resto se ordena alfabéticamente después."""
-        nombre_sin_ext = Path(nombre_archivo).stem.lower()
-        if nombre_sin_ext and nombre_sin_ext[0].isdigit():
-            match = re.match(r"^(\d+)", nombre_sin_ext)
-            return (0, int(match.group(1)) if match else 0, nombre_sin_ext)
-        return (1, nombre_sin_ext, nombre_sin_ext)
-
-    def obtener_todas_extensiones(self):
-        """Lista ordenada de todas las extensiones conocidas por la app
-        (unión de todas las categorías); se usa para poblar el filtro de
-        "tipo de archivo" en la interfaz."""
-        extensiones = set()
-        for lista in self.categorias.values():
-            extensiones.update(lista)
-        return sorted(extensiones)
-
-
-class InvoiceExtractor:
-    """Extrae campos comunes desde facturas en imagen, PDF digital o texto.
-
-    Es la clase detrás de la pestaña "Facturas" de la interfaz: recibe la
-    ruta de una factura (foto, PDF o texto plano), obtiene su texto (con
-    OCR si es imagen, o con `pypdf` si es un PDF con texto digital) y luego
-    usa expresiones regulares + palabras clave para intentar rellenar
-    proveedor, número de factura, fecha, NIT, correo, subtotal, IVA y
-    total. Todo esto es una heurística (no hay garantía de acierto), por
-    eso cada resultado incluye un porcentaje de "confianza" calculado en
-    `_confidence_score` según cuántos campos se lograron completar.
-    """
-
-    IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".tiff", ".webp"}
-    PDF_EXTENSIONS = {".pdf"}
-    TEXT_EXTENSIONS = {".txt", ".csv", ".xml"}
-    SUPPORTED_EXTENSIONS = IMAGE_EXTENSIONS | PDF_EXTENSIONS | TEXT_EXTENSIONS
-
-    # Palabras clave (en minúscula, sin tildes) que ayudan a ubicar cada
-    # campo dentro del texto extraído de la factura.
-    INVOICE_LABELS = (
-        "factura electronica de venta",
-        "factura de venta",
-        "factura",
-        "invoice",
-        "comprobante",
-    )
-    NUMBER_LABELS = (
-        "numero",
-        "nro",
-        "no",
-        "num",
-        "factura",
-        "invoice",
-        "consecutivo",
-    )
-    TOTAL_LABELS = (
-        "total a pagar",
-        "valor total",
-        "total factura",
-        "total",
-        "importe total",
-        "amount due",
-    )
-    SUBTOTAL_LABELS = (
-        "subtotal",
-        "sub total",
-        "base gravable",
-        "base imponible",
-        "valor bruto",
-    )
-    TAX_LABELS = (
-        "iva",
-        "impuesto",
-        "impuestos",
-        "tax",
-        "vat",
-    )
-
-    # Patrón de fecha: DD/MM/AAAA (o con "-"/".") o AAAA/MM/DD.
-    date_pattern = re.compile(
-        r"\b("
-        r"\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4}"
-        r"|"
-        r"\d{4}[\/\-.]\d{1,2}[\/\-.]\d{1,2}"
-        r")\b"
-    )
-    # Patrón de "monto de dinero": número con separadores de miles/decimales,
-    # opcionalmente con un código de moneda o el símbolo "$" antes o después.
-    amount_pattern = re.compile(r"(?:COP|USD|EUR|MXN|ARS|CLP|\$)?\s*[-+]?\d[\d.,]*(?:\s*(?:COP|USD|EUR|MXN|ARS|CLP))?", re.IGNORECASE)
-    # Identificación tributaria: NIT, RUC, CUIT, RFC, CIF... seguida del número.
-    id_pattern = re.compile(r"\b(?:NIT|RUC|CUIT|RFC|CIF|ID|Identificacion)\s*[:#\-]?\s*([0-9A-Z.\-]{5,})", re.IGNORECASE)
-    # Número de factura: "Factura No. 12345", "Invoice #ABC-99", etc.
-    invoice_number_pattern = re.compile(
-        r"\b(?:Factura|Invoice|No\.?|Nro\.?|Numero|Num\.?|Consecutivo)\s*(?:No\.?|Nro\.?|Numero|#|:|-)?\s*([A-Z0-9][A-Z0-9\-_.]{2,})",
-        re.IGNORECASE,
-    )
-    email_pattern = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE)
-
-    def __init__(self):
-        self._ocr_cache = {}  # texto OCR ya calculado, por ruta de archivo.
-
-    def is_supported(self, path):
-        """True si la extensión del archivo es una de las que esta clase
-        sabe leer (imagen, PDF o texto plano)."""
-        return Path(path).suffix.lower() in self.SUPPORTED_EXTENSIONS
-
-    def extract_many(self, paths):
-        """Aplica `extract` a una lista de rutas y devuelve la lista de
-        resultados en el mismo orden (se usa al seleccionar varias
-        facturas a la vez en la interfaz)."""
-        results = []
-        for path in paths:
-            results.append(self.extract(path))
-        return results
-
-    def extract(self, path):
-        """Procesa una factura y devuelve un diccionario con todos los
-        campos encontrados (o vacíos si no se pudieron detectar), más
-        `confianza` (0-100%) y `estado` ("ok", "parcial", "sin_texto" o
-        un mensaje de error)."""
-        invoice_path = Path(path)
-        result = {
-            "archivo": invoice_path.name,
-            "ruta": str(invoice_path),
-            "proveedor": "",
-            "numero": "",
-            "fecha": "",
-            "nit": "",
-            "email": "",
-            "subtotal": "",
-            "iva": "",
-            "total": "",
-            "confianza": "0%",
-            "estado": "sin_texto",
-            "texto": "",
-        }
-
-        try:
-            text = self.extract_text(invoice_path)
-        except Exception as exc:
-            result["estado"] = f"error: {exc}"
-            return result
-
-        normalized_text = self._normalize_text(text)
-        result["texto"] = normalized_text[:4000]
-        if not normalized_text:
-            return result
-
-        lines = self._clean_lines(normalized_text)
-        result.update(
-            {
-                "proveedor": self._extract_supplier(lines),
-                "numero": self._extract_invoice_number(normalized_text, lines),
-                "fecha": self._extract_date(normalized_text, lines),
-                "nit": self._extract_tax_id(normalized_text),
-                "email": self._extract_email(normalized_text),
-                "subtotal": self._find_labeled_amount(lines, self.SUBTOTAL_LABELS),
-                "iva": self._find_labeled_amount(lines, self.TAX_LABELS),
-                "total": self._extract_total(lines),
-            }
-        )
-        score = self._confidence_score(result)
-        result["confianza"] = f"{score}%"
-        result["estado"] = "ok" if score >= 65 else "parcial"
-        return result
-
-    def extract_text(self, path):
-        """Obtiene el texto crudo de la factura según su tipo de archivo:
-        OCR para imágenes, extracción de texto de PDF, o lectura directa
-        si ya es un archivo de texto. Lanza `ValueError` si la extensión
-        no está soportada."""
-        suffix = path.suffix.lower()
-        if suffix in self.IMAGE_EXTENSIONS:
-            return self._extract_image_text(path)
-        if suffix in self.PDF_EXTENSIONS:
-            return self._extract_pdf_text(path)
-        if suffix in self.TEXT_EXTENSIONS:
-            return path.read_text(encoding="utf-8", errors="ignore")
-        raise ValueError("Formato no soportado")
-
-    def _extract_image_text(self, path):
-        """OCR de una imagen de factura (más agresivo que el de
-        `ModernOrganizadorArchivos`: agranda hasta 1800px de lado en vez de
-        1600, porque aquí se necesita leer números y textos pequeños con
-        precisión, no solo detectar palabras clave)."""
-        if Image is None or pytesseract is None:
-            raise RuntimeError("Falta instalar Pillow o Tesseract OCR para leer imagenes.")
-        cache_key = str(path)
-        if cache_key in self._ocr_cache:
-            return self._ocr_cache[cache_key]
-        with Image.open(path) as image:
-            text = self._ocr_pil_image(image)
-        self._ocr_cache[cache_key] = text
-        return text
-
-    @staticmethod
-    def _ocr_pil_image(image):
-        """OCR de una imagen ya abierta (PIL): la pasa a escala de grises y
-        la agranda hasta ~1800px de lado si es pequeña, para que Tesseract
-        lea mejor los números. Lo usan las imágenes de factura y los PDFs
-        escaneados."""
-        processed = image.convert("L")
-        width, height = processed.size
-        longest_side = max(width, height, 1)
-        if longest_side < 1800:
-            scale = max(1, round(1800 / longest_side))
-            if scale > 1:
-                processed = processed.resize((width * scale, height * scale))
-        return pytesseract.image_to_string(processed, lang="spa+eng")
-
-    # Un PDF escaneado trae cada página como una imagen; si el texto digital
-    # tiene menos de estos caracteres útiles, se intenta leer con OCR.
-    PDF_MIN_TEXT_CHARS = 20
-    PDF_MAX_OCR_IMAGES_PER_PAGE = 3
-
-    def _extract_pdf_text(self, path):
-        """Extrae el texto de un PDF (primeras 5 páginas; las facturas casi
-        siempre tienen lo relevante al inicio).
-
-        1. Primero intenta el texto "digital" con `pypdf` (PDFs generados
-           por un programa de facturación).
-        2. Si casi no hay texto, el PDF probablemente es escaneado (cada
-           página es una foto): entonces saca las imágenes incrustadas de
-           cada página y les aplica OCR. Si no hay Tesseract instalado, se
-           devuelve lo que se haya podido leer (puede quedar vacío)."""
-        if PdfReader is None:
-            raise RuntimeError("Falta instalar pypdf para leer PDFs digitales.")
-        cache_key = str(path)
-        if cache_key in self._ocr_cache:
-            return self._ocr_cache[cache_key]
-        reader = PdfReader(str(path))
-        pages = reader.pages[:5]
-        digital_text = "\n".join((page.extract_text() or "") for page in pages)
-        if len(re.sub(r"\s+", "", digital_text)) >= self.PDF_MIN_TEXT_CHARS:
-            return digital_text
-        if Image is None or pytesseract is None:
-            return digital_text
-
-        ocr_parts = []
-        for page in pages:
-            try:
-                page_images = list(page.images)[: self.PDF_MAX_OCR_IMAGES_PER_PAGE]
-            except Exception:
-                continue
-            for embedded in page_images:
-                try:
-                    image = embedded.image
-                    if image is None:
-                        image = Image.open(io.BytesIO(embedded.data))
-                    ocr_parts.append(self._ocr_pil_image(image))
-                except Exception:
-                    continue
-        text = "\n".join(part for part in ocr_parts if part.strip()) or digital_text
-        self._ocr_cache[cache_key] = text
-        return text
-
-    @staticmethod
-    def _normalize_text(text):
-        """Colapsa espacios/tabs repetidos y unifica saltos de línea."""
-        return re.sub(r"[ \t]+", " ", str(text or "")).replace("\r", "\n").strip()
-
-    @staticmethod
-    def _clean_lines(text):
-        """Divide el texto en líneas, descartando las que quedan vacías."""
-        return [line.strip() for line in text.splitlines() if line.strip()]
-
-    @staticmethod
-    def _fold(text):
-        """Versión en minúsculas y sin tildes de un texto, solo para
-        comparar contra palabras clave (el texto original no se modifica)."""
-        translation = str.maketrans("áéíóúüñÁÉÍÓÚÜÑ", "aeiouunAEIOUUN")
-        return str(text or "").translate(translation).lower()
-
-    def _extract_supplier(self, lines):
-        """Adivina el nombre del proveedor: recorre las primeras 12 líneas
-        y devuelve la primera que no sea una etiqueta conocida (factura,
-        NIT, fecha...), no sea muy corta, y no parezca en sí misma un monto
-        o una fecha. Es una heurística simple: en la mayoría de facturas el
-        nombre del negocio aparece cerca del encabezado."""
-        ignored = ("factura", "invoice", "nit", "ruc", "fecha", "total", "subtotal", "iva", "www.", "http")
-        for line in lines[:12]:
-            folded = self._fold(line)
-            if len(line) < 4 or any(token in folded for token in ignored):
-                continue
-            if self.amount_pattern.search(line) or self.date_pattern.search(line):
-                continue
-            return line[:120]
-        return ""
-
-    def _extract_invoice_number(self, text, lines):
-        """Busca el número de factura: primero en las líneas que contienen
-        una etiqueta relevante ("número", "factura", "consecutivo"...), y
-        si no aparece ahí, como último recurso en todo el texto."""
-        for line in lines[:30]:
-            folded = self._fold(line)
-            if not any(label in folded for label in self.NUMBER_LABELS):
-                continue
-            match = self.invoice_number_pattern.search(line)
-            if match:
-                return match.group(1).strip(" .:-#")
-        match = self.invoice_number_pattern.search(text)
-        if match:
-            return match.group(1).strip(" .:-#")
-        return ""
-
-    def _extract_date(self, text, lines):
-        """Busca la fecha de la factura: prioriza líneas que mencionan
-        "fecha"/"date"/"emisión"; si ninguna tiene una fecha reconocible,
-        busca cualquier fecha en todo el texto."""
-        for line in lines[:40]:
-            folded = self._fold(line)
-            if "fecha" in folded or "date" in folded or "emision" in folded:
-                match = self.date_pattern.search(line)
-                if match:
-                    return match.group(1)
-        match = self.date_pattern.search(text)
-        return match.group(1) if match else ""
-
-    def _extract_tax_id(self, text):
-        """Busca un NIT/RUC/RFC/CUIT/CIF en el texto completo."""
-        match = self.id_pattern.search(text)
-        return match.group(1).strip(" .:-#") if match else ""
-
-    def _extract_email(self, text):
-        """Busca la primera dirección de correo que aparezca en el texto."""
-        match = self.email_pattern.search(text)
-        return match.group(0) if match else ""
-
-    def _extract_total(self, lines):
-        """Busca el total de la factura: primero cerca de una etiqueta
-        como "total a pagar" (tomando el último monto encontrado, porque
-        el total real suele ser el último número de esa línea); si no hay
-        ninguna etiqueta de total, usa el último monto de dinero que
-        aparezca en todo el documento como aproximación."""
-        total = self._find_labeled_amount(lines, self.TOTAL_LABELS, prefer_last=True)
-        if total:
-            return total
-        all_amounts = []
-        for line in lines:
-            all_amounts.extend(self._extract_amounts(line))
-        if not all_amounts:
-            return ""
-        return all_amounts[-1]
-
-    def _find_labeled_amount(self, lines, labels, prefer_last=False):
-        """Busca montos de dinero solo en las líneas que contienen alguna
-        de las `labels` dadas (por ejemplo, las etiquetas de subtotal o de
-        IVA), y devuelve el primero o el último encontrado según
-        `prefer_last`."""
-        candidates = []
-        for line in lines:
-            folded = self._fold(line)
-            if any(label in folded for label in labels):
-                amounts = self._extract_amounts(line)
-                if amounts:
-                    candidates.extend(amounts)
-        if not candidates:
-            return ""
-        return candidates[-1] if prefer_last else candidates[0]
-
-    def _extract_amounts(self, line):
-        """Encuentra todos los montos de dinero en una línea de texto y
-        los normaliza a un formato numérico consistente."""
-        amounts = []
-        for match in self.amount_pattern.finditer(line):
-            raw = match.group(0)
-            # Un número seguido de "%" es una tarifa ("IVA 19%"), no un
-            # monto: si se tomara, el IVA saldría como 19.00.
-            if line[match.end():].lstrip().startswith("%"):
-                continue
-            normalized = self._normalize_money(raw)
-            if normalized:
-                amounts.append(normalized)
-        return amounts
-
-    @staticmethod
-    def _normalize_money(raw):
-        """Convierte un texto de monto (que puede venir en formato
-        colombiano "1.234.567,89" o en formato inglés "1,234,567.89",
-        entre otros) a un número con formato consistente "1,234,567.89".
-
-        La parte delicada es decidir cuál símbolo (`,` o `.`) es el
-        separador decimal cuando aparecen los dos: se asume que el que
-        aparece MÁS A LA DERECHA es el decimal (así "1.234,56" y
-        "1,234.56" se interpretan correctamente). Si el texto no resulta
-        ser un número válido al final, se devuelve tal cual llegó.
-        """
-        text = re.sub(r"(?i)\b(COP|USD|EUR|MXN|ARS|CLP)\b", "", str(raw or ""))
-        text = text.replace("$", "").strip()
-        text = re.sub(r"[^0-9,.\-]", "", text)
-        if not re.search(r"\d", text):
-            return ""
-        if "," in text and "." in text:
-            decimal_separator = "," if text.rfind(",") > text.rfind(".") else "."
-            thousand_separator = "." if decimal_separator == "," else ","
-            text = text.replace(thousand_separator, "").replace(decimal_separator, ".")
-        elif "," in text:
-            parts = text.split(",")
-            text = "".join(parts[:-1]) + "." + parts[-1] if len(parts[-1]) <= 2 else "".join(parts)
-        elif "." in text:
-            parts = text.split(".")
-            text = "".join(parts[:-1]) + "." + parts[-1] if len(parts[-1]) <= 2 else "".join(parts)
-        try:
-            return f"{float(text):,.2f}"
-        except ValueError:
-            return raw.strip()
-
-    @staticmethod
-    def _confidence_score(result):
-        """Porcentaje de "confianza" del resultado: qué proporción de los
-        7 campos importantes se logró completar. No mide si los valores
-        son correctos, solo si se encontró algo para cada campo."""
-        important_fields = ("proveedor", "numero", "fecha", "nit", "subtotal", "iva", "total")
-        found = sum(1 for field in important_fields if result.get(field))
-        return round((found / len(important_fields)) * 100)
 
 
 class LicenseManager:
@@ -1878,7 +778,7 @@ class LicenseManager:
             except (json.JSONDecodeError, OSError, UnicodeDecodeError):
                 pass
         state = {
-            "installed_at": dt.datetime.utcnow().isoformat(),
+            "installed_at": dt.datetime.now(dt.UTC).replace(tzinfo=None).isoformat(),
             "license_key": "",
             "email": "",
             "status": "inactive",
@@ -2037,7 +937,7 @@ class LicenseManager:
         demo = self.state.get("demo") or self._demo_vacia()
         if demo.get("status") != "active":
             return demo
-        ahora = dt.datetime.utcnow()
+        ahora = dt.datetime.now(dt.UTC).replace(tzinfo=None)
         if self._demo_vencida(demo, ahora):
             demo["status"] = "exhausted"
             demo["expired"] = True
@@ -2063,7 +963,7 @@ class LicenseManager:
             seconds_left = 0
             if demo.get("status") == "active" and inicio is not None:
                 fin = inicio + dt.timedelta(hours=DEMO_DURACION_HORAS)
-                seconds_left = max(int((fin - dt.datetime.utcnow()).total_seconds()), 0)
+                seconds_left = max(int((fin - dt.datetime.now(dt.UTC).replace(tzinfo=None)).total_seconds()), 0)
             return {
                 "status": demo.get("status", "none"),
                 "files_left": max(DEMO_ARCHIVOS - files_used, 0),
@@ -2092,7 +992,7 @@ class LicenseManager:
     def start_demo_local(self):
         """Marca la demo como iniciada (después de que Make la autorizó)."""
         with self._lock:
-            ahora = dt.datetime.utcnow().isoformat()
+            ahora = dt.datetime.now(dt.UTC).replace(tzinfo=None).isoformat()
             self.state["demo"] = {
                 "status": "active",
                 "files_used": 0,
@@ -2196,25 +1096,73 @@ class LicenseManager:
         """Atajo booleano sobre `local_unrestricted_access_mode`."""
         return bool(self.local_unrestricted_access_mode())
 
-    def days_left_in_trial(self):
-        """Días restantes del periodo de prueba gratuito (actualmente
-        `TRIAL_DAYS = 0`, así que siempre devuelve 0: no hay prueba)."""
-        if TRIAL_DAYS <= 0:
-            return 0
-        installed_at = dt.datetime.fromisoformat(self.state["installed_at"])
-        elapsed = (dt.datetime.utcnow() - installed_at).days
-        return max(TRIAL_DAYS - elapsed, 0)
+    # Función que comprueba la respuesta firmada guardada con la licencia
+    # (`MakeCodeLicenseClient.verify_proof`). La ventana la conecta al iniciar;
+    # sin ella (pruebas antiguas) no se exige la prueba.
+    proof_verifier = None
+    # Si el reloj del equipo aparece más de esto por detrás de la última hora
+    # vista, se asume que lo atrasaron para alargar la licencia.
+    CLOCK_ROLLBACK_TOLERANCE = dt.timedelta(hours=24)
+
+    def _proof_is_valid(self):
+        """True si la licencia guardada está respaldada por una respuesta
+        firmada del servidor para este equipo (o si no hay verificador)."""
+        if self.proof_verifier is None:
+            return True
+        proof = self.state.get("license_proof")
+        cache_key = json.dumps(
+            [proof, self.state.get("subscription_plan_code"), self.state.get("subscription_expires_at"),
+             self.state.get("license_key"), self.state.get("email")],
+            sort_keys=True, default=str,
+        )
+        cached = getattr(self, "_proof_cache", None)
+        if cached and cached[0] == cache_key:
+            return cached[1]
+        try:
+            valid = bool(self.proof_verifier(proof, self.state, self.get_device_id()))
+        except Exception:  # noqa: BLE001 - una prueba dañada equivale a no tenerla
+            LOGGER.warning("No se pudo comprobar la prueba de licencia.", exc_info=True)
+            valid = False
+        self._proof_cache = (cache_key, valid)
+        return valid
+
+    def _clock_rolled_back(self):
+        """True si el reloj del equipo está muy por detrás de la última hora
+        registrada (posible intento de alargar la licencia). Si el reloj
+        avanzó, guarda la nueva marca (como mucho una vez por hora)."""
+        now = dt.datetime.now(dt.UTC)
+        seen = self._parse_datetime(self.state.get("license_seen_at", ""))
+        if seen is not None and seen.tzinfo is None:
+            seen = seen.replace(tzinfo=dt.UTC)
+        if seen is not None and now < seen - self.CLOCK_ROLLBACK_TOLERANCE:
+            return True
+        if seen is None or now - seen >= dt.timedelta(hours=1):
+            self.state["license_seen_at"] = now.isoformat()
+            self._save_state()
+        return False
+
+    def needs_online_check(self):
+        """True si hay una licencia activa que solo se puede confirmar
+        consultando al servidor: falta la prueba firmada (licencias activadas
+        con versiones anteriores), no coincide con lo guardado, o el reloj se
+        atrasó. La revisión automática fuerza la consulta en esos casos."""
+        if self.has_local_unrestricted_access() or self.state.get("status") != "active":
+            return False
+        return not self._proof_is_valid() or self._clock_rolled_back()
 
     def is_feature_unlocked(self):
         """¿Puede el usuario usar las funciones de la app ahora mismo?
         Sí, si tiene acceso sin restricciones (modo desarrollador), o si su
-        licencia está activa y no vencida. Si estaba activa pero la
-        suscripción ya venció, se marca como inactiva en este mismo
-        momento (efecto colateral: además de responder, actualiza y
+        licencia está activa, no vencida, respaldada por una respuesta firmada
+        del servidor para este equipo y con el reloj sin atrasar. Si estaba
+        activa pero la suscripción ya venció, se marca como inactiva en este
+        mismo momento (efecto colateral: además de responder, actualiza y
         guarda el estado)."""
         if self.has_local_unrestricted_access():
             return True
         if self.state.get("status") != "active":
+            return False
+        if not self._proof_is_valid() or self._clock_rolled_back():
             return False
         if self.is_subscription_expired():
             self.state["status"] = "inactive"
@@ -2223,7 +1171,9 @@ class LicenseManager:
             return False
         return True
 
-    def activate_local(self, email, license_key, subscription_id="", subscription_plan_code="", subscription_expires_at=""):
+    def activate_local(
+        self, email, license_key, subscription_id="", subscription_plan_code="", subscription_expires_at="", proof=None
+    ):
         """Guarda localmente los datos de una licencia recién validada
         (correo, clave, plan, fecha de vencimiento). Si la fecha de
         vencimiento cambió, se resetean las banderas de aviso de "faltan
@@ -2236,7 +1186,7 @@ class LicenseManager:
                 "email": email,
                 "license_key": license_key,
                 "status": "active",
-                "last_validation": dt.datetime.utcnow().isoformat(),
+                "last_validation": dt.datetime.now(dt.UTC).replace(tzinfo=None).isoformat(),
                 "device_id": self.get_device_id(),
                 "subscription_id": subscription_id or self.state.get("subscription_id", ""),
                 "subscription_email": email,
@@ -2248,13 +1198,16 @@ class LicenseManager:
         if next_expiration and next_expiration != previous_expiration:
             self.state["subscription_warning_7_for"] = ""
             self.state["subscription_warning_3_for"] = ""
+        if proof is not None:
+            self.state["license_proof"] = proof
+        self.state["license_seen_at"] = dt.datetime.now(dt.UTC).isoformat()
         self._save_state()
 
     def set_validation_status(self, status):
         """Actualiza el estado ("active"/"inactive") tras una validación
         remota de la licencia, junto con la marca de tiempo."""
         self.state["status"] = status
-        self.state["last_validation"] = dt.datetime.utcnow().isoformat()
+        self.state["last_validation"] = dt.datetime.now(dt.UTC).replace(tzinfo=None).isoformat()
         if self.state.get("subscription_id"):
             self.state["subscription_status"] = status
         self._save_state()
@@ -2277,7 +1230,7 @@ class LicenseManager:
         expires_at = self._parse_datetime(self.state.get("subscription_expires_at", ""))
         if not expires_at:
             return False
-        now = dt.datetime.now(expires_at.tzinfo) if expires_at.tzinfo else dt.datetime.utcnow()
+        now = dt.datetime.now(expires_at.tzinfo) if expires_at.tzinfo else dt.datetime.now(dt.UTC).replace(tzinfo=None)
         return now >= expires_at
 
     def days_until_block(self):
@@ -2287,14 +1240,14 @@ class LicenseManager:
         expires_at = self._parse_datetime(self.state.get("subscription_expires_at", ""))
         if not expires_at:
             return None
-        now = dt.datetime.now(expires_at.tzinfo) if expires_at.tzinfo else dt.datetime.utcnow()
+        now = dt.datetime.now(expires_at.tzinfo) if expires_at.tzinfo else dt.datetime.now(dt.UTC).replace(tzinfo=None)
         return (expires_at.date() - now.date()).days
 
     @staticmethod
     def _current_usage_period():
         """Clave del "mes actual" en formato AAAA-MM, usada para llevar el
         contador de usos mensuales por periodo."""
-        return dt.datetime.utcnow().strftime("%Y-%m")
+        return dt.datetime.now(dt.UTC).replace(tzinfo=None).strftime("%Y-%m")
 
     def get_monthly_usage_info(self, plan_code, features):
         """Cuántos usos se han consumido este mes y cuántos quedan, según
@@ -2371,311 +1324,6 @@ class LicenseManager:
         self._save_state()
 
 
-class ProcessRecoveryManager:
-    """Persiste el estado de una organización para poder retomarla.
-
-    Cuando la app organiza muchos archivos, el proceso puede tardar y
-    podría interrumpirse (se cierra la app, se va la luz, etc.). Para no
-    perder el progreso, esta clase guarda en disco, dentro de la carpeta de
-    datos de la app:
-
-    - Un "manifiesto" (`process_manifest_<id>.json`): la lista completa de
-      archivos que se planeaba procesar en esa corrida.
-    - Un "diario" (`process_journal_<id>.jsonl`): una línea JSON por cada
-      archivo ya procesado (copiado/movido/duplicado/error), en el orden en
-      que se fueron procesando.
-    - Un archivo de estado (`process_state.json`) con la configuración de
-      la corrida (origen, destino, opciones) y su estado general.
-
-    Al reabrir la app, `rebuild_runtime_state` puede leer el diario y saber
-    exactamente por dónde iba, para continuar sin repetir trabajo. Además,
-    al terminar una corrida con éxito, se guarda una copia aparte
-    ("last_run_...") que alimenta la función de "Deshacer última
-    organización".
-    """
-
-    def __init__(self):
-        self.base_dir = get_app_storage_dir()
-        self.state_file = self.base_dir / PROCESS_STATE_FILE
-
-    @staticmethod
-    def _utc_now():
-        """Fecha y hora actual en UTC, en texto ISO (para las marcas de tiempo del estado)."""
-        return dt.datetime.utcnow().isoformat()
-
-    def _load_json_file(self, path):
-        """Lee un archivo JSON y devuelve `{}` si no existe o está
-        corrupto, en vez de lanzar una excepción."""
-        if not path.exists():
-            return {}
-        try:
-            return json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return {}
-
-    def _save_json_file(self, path, payload):
-        """Guarda `payload` como JSON de forma atómica (nunca deja el archivo a medio escribir)."""
-        atomic_write_json(path, payload)
-
-    def load_state(self):
-        """Estado guardado de la corrida actual (vacío si no hay ninguna
-        en curso o guardada)."""
-        state = self._load_json_file(self.state_file)
-        return state if isinstance(state, dict) else {}
-
-    def _manifest_path_for(self, run_id):
-        """Ruta del manifiesto (lista de archivos planificados) de la corrida `run_id`."""
-        return self.base_dir / f"{PROCESS_MANIFEST_PREFIX}{run_id}.json"
-
-    def _journal_path_for(self, run_id):
-        """Ruta del diario (una línea por archivo procesado) de la corrida `run_id`."""
-        return self.base_dir / f"{PROCESS_JOURNAL_PREFIX}{run_id}.jsonl"
-
-    def clear_run_files(self, state=None):
-        """Borra el manifiesto y el diario de una corrida (pero no el
-        propio `process_state.json`; para eso está `clear()`)."""
-        current_state = state if isinstance(state, dict) and state else self.load_state()
-        for key in ("manifest_path", "journal_path"):
-            raw_path = str(current_state.get(key, "")).strip()
-            if not raw_path:
-                continue
-            try:
-                safe_unlink(raw_path, self.base_dir)
-            except (OSError, PathSafetyError):
-                pass
-
-    def clear(self):
-        """Borra por completo el rastro de la corrida actual (manifiesto,
-        diario y el archivo de estado). Se usa cuando ya no hace falta
-        poder reanudarla (terminó bien, o el usuario decidió no reanudar)."""
-        state = self.load_state()
-        self.clear_run_files(state)
-        try:
-            safe_unlink(self.state_file, self.base_dir)
-        except (OSError, PathSafetyError):
-            pass
-
-    def create_run(self, config, files):
-        """Empieza a rastrear una nueva corrida: borra cualquier rastro de
-        una corrida anterior, genera un `run_id` único, escribe el
-        manifiesto con la lista completa de archivos a procesar, crea un
-        diario vacío, y guarda el estado inicial (configuración elegida +
-        `status: "running"`). Devuelve ese estado."""
-        self.clear()
-        run_id = uuid.uuid4().hex
-        manifest_path = self._manifest_path_for(run_id)
-        journal_path = self._journal_path_for(run_id)
-        created_at = self._utc_now()
-
-        manifest = {
-            "run_id": run_id,
-            "created_at": created_at,
-            "files": [str(Path(file_path)) for file_path in files],
-        }
-        self._save_json_file(manifest_path, manifest)
-        journal_path.write_text("", encoding="utf-8")
-
-        state = {
-            "run_id": run_id,
-            "status": "running",
-            "created_at": created_at,
-            "updated_at": created_at,
-            "manifest_path": str(manifest_path),
-            "journal_path": str(journal_path),
-            "origen": config["origen"],
-            "destino": config["destino"],
-            "organizar_por_categoria": bool(config["organizar_por_categoria"]),
-            "organizar_por_fecha": bool(config.get("organizar_por_fecha", True)),
-            "detectar_recibos": bool(config.get("detectar_recibos", True)),
-            "eliminar_duplicados": bool(config["eliminar_duplicados"]),
-            "mover_en_vez_de_copiar": bool(config["mover_en_vez_de_copiar"]),
-            "eliminar_carpetas_vacias": bool(config.get("eliminar_carpetas_vacias", False)),
-            "organizar_todos": bool(config["organizar_todos"]),
-            "tipo_archivo": config["tipo_archivo"],
-            "limite_ejecucion": config["limite_ejecucion"],
-            "total_archivos": len(files),
-            # Corrida hecha con la demo: descuenta archivos de la demo y, aunque la demo
-            # termine, se puede deshacer (ver `deshacer_ultima_organizacion`).
-            "demo": bool(config.get("demo", False)),
-        }
-        self._save_json_file(self.state_file, state)
-        return state
-
-    def update_state(self, **fields):
-        """Actualiza campos sueltos del estado de la corrida actual (por
-        ejemplo el progreso: cuántos archivos van procesados) y lo guarda."""
-        state = self.load_state()
-        if not state:
-            return {}
-        state.update(fields)
-        state["updated_at"] = self._utc_now()
-        self._save_json_file(self.state_file, state)
-        return state
-
-    def mark_interrupted(self):
-        """Marca la corrida como "interrumpida" (no llegó a completarse),
-        a menos que ya estuviera marcada como completada. Se llama, por
-        ejemplo, si el usuario cancela o cierra la app a mitad de proceso,
-        para que la próxima vez se le ofrezca reanudarla."""
-        state = self.load_state()
-        if not state:
-            return {}
-        if state.get("status") == "completed":
-            return state
-        state["status"] = "interrupted"
-        state["updated_at"] = self._utc_now()
-        self._save_json_file(self.state_file, state)
-        return state
-
-    def mark_completed(self, summary=None):
-        """Marca la corrida como terminada con éxito, guarda un resumen
-        opcional, preserva una copia para poder deshacerla después
-        (`_preservar_ultima_ejecucion`) y finalmente limpia los archivos
-        temporales de recuperación (ya no hace falta poder "reanudarla")."""
-        state = self.load_state()
-        if not state:
-            return
-        if summary:
-            state["summary"] = summary
-        state["status"] = "completed"
-        state["updated_at"] = self._utc_now()
-        self._save_json_file(self.state_file, state)
-        self._preservar_ultima_ejecucion(state)
-        self.clear()
-
-    def _last_run_manifest_path(self):
-        """Copia del manifiesto de la última corrida completada (la usa "Deshacer")."""
-        return self.base_dir / "last_run_manifest.json"
-
-    def _last_run_journal_path(self):
-        """Copia del diario de la última corrida completada (la usa "Deshacer")."""
-        return self.base_dir / "last_run_journal.jsonl"
-
-    def _last_run_summary_path(self):
-        """Resumen de la última corrida completada (origen, destino, si se deshizo...)."""
-        return self.base_dir / "last_run_summary.json"
-
-    def _preservar_ultima_ejecucion(self, state):
-        """Copia el manifest y journal de la ejecución que acaba de terminar,
-        para que 'Deshacer última organización' pueda usarlos incluso después
-        de que clear() borre los archivos temporales de recuperación."""
-        try:
-            journal_path = Path(str(state.get("journal_path", "")).strip())
-            manifest_path = Path(str(state.get("manifest_path", "")).strip())
-            if journal_path.exists():
-                shutil.copyfile(journal_path, self._last_run_journal_path())
-            if manifest_path.exists():
-                shutil.copyfile(manifest_path, self._last_run_manifest_path())
-            resumen = {
-                "run_id": state.get("run_id", ""),
-                "completed_at": self._utc_now(),
-                "destino": state.get("destino", ""),
-                "origen": state.get("origen", ""),
-                "mover_en_vez_de_copiar": bool(state.get("mover_en_vez_de_copiar", False)),
-                "deshecho": False,
-                "demo": bool(state.get("demo", False)),
-            }
-            self._save_json_file(self._last_run_summary_path(), resumen)
-        except OSError:
-            pass
-
-    def get_last_run_summary(self):
-        """Resumen de la última organización completada (origen, destino,
-        si se movieron o copiaron archivos, si ya se deshizo)."""
-        summary = self._load_json_file(self._last_run_summary_path())
-        return summary if isinstance(summary, dict) else {}
-
-    def get_last_run_journal_entries(self):
-        """Lee línea por línea el diario de la última corrida completada y
-        devuelve la lista de eventos (uno por archivo procesado), usados
-        por "Deshacer última organización" para saber qué mover de
-        vuelta."""
-        journal_path = self._last_run_journal_path()
-        if not journal_path.exists():
-            return []
-        entries = []
-        try:
-            with journal_path.open("r", encoding="utf-8") as handle:
-                for line in handle:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        entries.append(json.loads(line))
-                    except json.JSONDecodeError:
-                        continue
-        except OSError:
-            pass
-        return entries
-
-    def mark_last_run_undone(self):
-        """Marca en el resumen guardado que la última organización ya fue
-        deshecha (para no permitir deshacerla dos veces)."""
-        resumen = self.get_last_run_summary()
-        if not resumen:
-            return
-        resumen["deshecho"] = True
-        self._save_json_file(self._last_run_summary_path(), resumen)
-
-    def get_manifest_files(self, state):
-        """Lista completa de archivos que se planeaba procesar en la
-        corrida guardada en `state` (leída de su manifiesto)."""
-        manifest_path = Path(str(state.get("manifest_path", "")).strip())
-        manifest = self._load_json_file(manifest_path)
-        files = manifest.get("files", []) if isinstance(manifest, dict) else []
-        return [str(Path(file_path)) for file_path in files if str(file_path).strip()]
-
-    def rebuild_runtime_state(self, state):
-        """Reconstruye, a partir del diario de una corrida interrumpida,
-        por dónde se debe continuar: el índice del siguiente archivo a
-        procesar, los contadores (procesados/duplicados/errores), las
-        categorías ya usadas y el mapa de hashes ya vistos (para seguir
-        detectando duplicados correctamente al reanudar). Esto es lo que
-        permite continuar una organización larga justo donde se quedó."""
-        snapshot = {
-            "next_index": 0,
-            "procesados": 0,
-            "duplicados": 0,
-            "errores": 0,
-            "categorias_usadas": set(),
-            "hashes": {},
-        }
-        journal_path = Path(str(state.get("journal_path", "")).strip())
-        if not journal_path.exists():
-            return snapshot
-
-        try:
-            with journal_path.open("r", encoding="utf-8") as handle:
-                for raw_line in handle:
-                    line = raw_line.strip()
-                    if not line:
-                        continue
-                    try:
-                        entry = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-                    index = int(entry.get("index", -1))
-                    if index >= 0:
-                        snapshot["next_index"] = max(snapshot["next_index"], index + 1)
-
-                    status = entry.get("status")
-                    categoria = str(entry.get("categoria", "")).strip()
-                    if categoria:
-                        snapshot["categorias_usadas"].add(categoria)
-                    if status in {"copied", "moved"}:
-                        snapshot["procesados"] += 1
-                        file_hash = str(entry.get("hash", "")).strip()
-                        dest = str(entry.get("destino", "")).strip()
-                        if file_hash and dest:
-                            snapshot["hashes"][file_hash] = dest
-                    elif status == "duplicate":
-                        snapshot["duplicados"] += 1
-                    elif status in {"error", "missing"}:
-                        snapshot["errores"] += 1
-        except OSError:
-            return snapshot
-
-        return snapshot
 
 
 class MakeCodeLicenseClient:
@@ -2742,9 +1390,25 @@ class MakeCodeLicenseClient:
         "other_app": "Ese código no corresponde a FileSync Pro.",
     }
 
-    def __init__(self, redeem_url, signing_secret, state_provider=None):
-        self.redeem_url = (redeem_url or "").strip()
+    @staticmethod
+    def _url_segura(url):
+        """Solo HTTPS (o HTTP a esta misma máquina, para pruebas locales).
+        Evita que una configuración alterada mande el canje a `file:` u otro
+        esquema raro, o en texto plano por la red."""
+        texto = (url or "").strip()
+        if texto.lower().startswith("https://"):
+            return texto
+        if re.match(r"(?i)^http://(127\.0\.0\.1|localhost)(:\d+)?/", texto):
+            return texto
+        return ""
+
+    def __init__(self, redeem_url, signing_secret, state_provider=None, public_key_pem=""):
+        self.redeem_url = self._url_segura(redeem_url)
         self.signing_secret = (signing_secret or "").strip()
+        # Clave pública RSA del servidor de firmas (ver `docs/LICENCIAS_RSA.md`).
+        # Si está configurada, TODA respuesta debe traer una firma RSA válida;
+        # el secreto compartido deja de bastar para fabricar una respuesta.
+        self.public_key = load_public_key_pem(public_key_pem) if (public_key_pem or "").strip() else None
         # Función que devuelve el estado local de licencia (dict de LicenseManager).
         # Sirve para decidir si hace falta consultar a Make o basta lo guardado.
         self._state_provider = state_provider
@@ -2762,6 +1426,64 @@ class MakeCodeLicenseClient:
         """Misma fórmula que usa Make al emitir el código: sha256(código|correo)."""
         raw = f"{cls.normalize_code(code)}|{str(email or '').strip().lower()}"
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+    CREDENTIAL_PREFIX = "h:"
+
+    @classmethod
+    def credential_hash(cls, email, license_key):
+        """Hash que identifica la licencia ante Make, o "" si la clave no sirve.
+
+        `license_key` puede ser el código de 16 caracteres que llega por correo
+        o la credencial guardada `h:<sha256>`. Desde la versión 3.3 la app solo
+        guarda la credencial: el código original no queda escrito en disco."""
+        key = str(license_key or "").strip()
+        if key.startswith(cls.CREDENTIAL_PREFIX):
+            digest = key[len(cls.CREDENTIAL_PREFIX):].lower()
+            return digest if re.fullmatch(r"[0-9a-f]{64}", digest) else ""
+        normalized = cls.normalize_code(key)
+        if len(normalized) != 16 or not str(email or "").strip():
+            return ""
+        return cls.code_hash(email, normalized)
+
+    def _check_signature(self, parts, data):
+        """Comprueba la firma de una respuesta de Make.
+
+        - Con clave pública configurada: exige `rsa_sig` (RSA PKCS#1 v1.5
+          SHA-256 sobre los campos unidos con "|"). Es la opción segura: la app
+          no contiene nada que permita firmar.
+        - Sin clave pública: comprueba `sig = sha256(campos|secreto)` (esquema
+          original, compatible con el escenario actual de Make)."""
+        message = "|".join(parts)
+        if self.public_key is not None:
+            return verify_pkcs1_sha256(self.public_key, message.encode("utf-8"), data.get("rsa_sig", ""))
+        if not self.signing_secret:
+            return False
+        expected = hashlib.sha256(f"{message}|{self.signing_secret}".encode("utf-8")).hexdigest()
+        return hmac.compare_digest(expected, str(data.get("sig", "")).strip().lower())
+
+    def verify_proof(self, proof, state, device_id):
+        """True si la licencia guardada en `state` está respaldada por una
+        respuesta firmada del servidor (`proof`) para ESTE equipo.
+
+        Así, editar `license.json` (cambiar el plan, alargar la fecha o copiarlo
+        a otro equipo) invalida la licencia hasta volver a consultar a Make."""
+        if not isinstance(proof, dict) or not isinstance(state, dict):
+            return False
+        fields = ("code_hash", "machine", "nonce", "plan", "reference", "meses", "created_at")
+        if any(not isinstance(proof.get(f), str) for f in fields):
+            return False
+        if proof["machine"] != str(device_id or ""):
+            return False
+        parts = [proof[f] for f in fields]
+        if not self._check_signature(parts, proof):
+            return False
+        if not proof["plan"].startswith(self.PLAN_PREFIX):
+            return False
+        if proof["plan"][len(self.PLAN_PREFIX):] != str(state.get("subscription_plan_code", "")):
+            return False
+        if self.expiration_from(proof["created_at"], proof["meses"]) != str(state.get("subscription_expires_at", "")):
+            return False
+        return self.credential_hash(state.get("email", ""), state.get("license_key", "")) == proof["code_hash"]
 
     @classmethod
     def expiration_from(cls, created_at, meses):
@@ -2787,14 +1509,13 @@ class MakeCodeLicenseClient:
         o `{"ok": False, "error": "invalid" | "used" | "other_app"}`.
         Lanza `LicensingError` si no hay conexión, la respuesta no es JSON o la
         firma no coincide."""
-        if not self.redeem_url or not self.signing_secret:
+        if not self.redeem_url or not (self.signing_secret or self.public_key):
             raise LicensingError(self._NO_URL_MSG)
-        normalized = self.normalize_code(code)
-        if len(normalized) != 16 or not str(email or "").strip() or not device_id:
+        code_hash = self.credential_hash(email, code)
+        if not code_hash or not device_id:
             # Un código mal copiado no vale la pena mandarlo (cada consulta gasta operaciones de Make).
             return {"ok": False, "error": "invalid"}
 
-        code_hash = self.code_hash(email, normalized)
         nonce = uuid.uuid4().hex
         body = json.dumps({"v": 1, "code_hash": code_hash, "machine": device_id, "nonce": nonce}).encode("utf-8")
         req = request.Request(
@@ -2802,7 +1523,7 @@ class MakeCodeLicenseClient:
             headers={"User-Agent": "FileSync-Pro/3", "Content-Type": "application/json"},
         )
         try:
-            with request.urlopen(req, timeout=timeout) as response:
+            with request.urlopen(req, timeout=timeout) as response:  # nosec B310 - solo https (ver _url_segura)
                 data = json.loads(response.read().decode("utf-8"))
         except (error.URLError, error.HTTPError, OSError, ValueError) as exc:
             raise LicensingError(self._CONNECTION_MSG) from exc
@@ -2816,20 +1537,31 @@ class MakeCodeLicenseClient:
         reference = str(data.get("reference", ""))
         meses = str(data.get("meses", ""))
         created_at = str(data.get("created_at", ""))
-        signed = "|".join([code_hash, device_id, nonce, plan, reference, meses, created_at, self.signing_secret])
-        expected = hashlib.sha256(signed.encode("utf-8")).hexdigest()
-        if not hmac.compare_digest(expected, str(data.get("sig", "")).strip().lower()):
+        parts = [code_hash, device_id, nonce, plan, reference, meses, created_at]
+        if not self._check_signature(parts, data):
             raise LicensingError(self._BAD_SIGNATURE_MSG)
 
         if not plan.startswith(self.PLAN_PREFIX):
             return {"ok": False, "error": "other_app"}
+        proof = {
+            "code_hash": code_hash,
+            "machine": device_id,
+            "nonce": nonce,
+            "plan": plan,
+            "reference": reference,
+            "meses": meses,
+            "created_at": created_at,
+            "sig": str(data.get("sig", "")),
+            "rsa_sig": str(data.get("rsa_sig", "")),
+        }
         return {
             "ok": True,
             "plan_code": plan[len(self.PLAN_PREFIX):],
             "expires_at": self.expiration_from(created_at, meses),
             "reference": reference,
             "code_hash": code_hash,
-            "code": normalized,
+            "code": f"{self.CREDENTIAL_PREFIX}{code_hash}",
+            "proof": proof,
         }
 
     def _message_for(self, error_code):
@@ -2853,7 +1585,7 @@ class MakeCodeLicenseClient:
 
         Devuelve "granted" o "used". Lanza `LicensingError` si no hay conexión, la
         respuesta no es válida o la firma no coincide (la demo NO arranca sin Make)."""
-        if not self.redeem_url or not self.signing_secret:
+        if not self.redeem_url or not (self.signing_secret or self.public_key):
             raise LicensingError(self._NO_URL_MSG)
         machine = str(demo_machine_id or "").strip()
         if not machine:
@@ -2866,7 +1598,7 @@ class MakeCodeLicenseClient:
             headers={"User-Agent": "FileSync-Pro/3", "Content-Type": "application/json"},
         )
         try:
-            with request.urlopen(req, timeout=timeout) as response:
+            with request.urlopen(req, timeout=timeout) as response:  # nosec B310 - solo https (ver _url_segura)
                 data = json.loads(response.read().decode("utf-8"))
         except (error.URLError, error.HTTPError, OSError, ValueError) as exc:
             raise LicensingError(self._DEMO_CONNECTION_MSG) from exc
@@ -2875,20 +1607,11 @@ class MakeCodeLicenseClient:
         status = str(data.get("demo", ""))
         if status not in {"granted", "used"}:
             raise LicensingError(self._BAD_SIGNATURE_MSG)
-        signed = "|".join([key, machine, nonce, status, self.signing_secret])
-        expected = hashlib.sha256(signed.encode("utf-8")).hexdigest()
-        if not hmac.compare_digest(expected, str(data.get("sig", "")).strip().lower()):
+        if not self._check_signature([key, machine, nonce, status], data):
             raise LicensingError(self._BAD_SIGNATURE_MSG)
         return status
 
     # --- interfaz común con los otros clientes de licencias ---
-
-    def warm_up(self):
-        """No-op: no hay servidor propio que despertar."""
-
-    def health_check(self, timeout=15):
-        """No hay un endpoint de salud; basta con que la URL esté configurada."""
-        return {"status": "ok" if self.redeem_url and self.signing_secret else "error"}
 
     def resolve_subscription(self, email, plan_code):
         """Con códigos, la licencia nunca se adivina a partir del correo: siempre
@@ -2910,6 +1633,7 @@ class MakeCodeLicenseClient:
             "license_key": result["code"],
             "subscription_id": f"code:{result['code_hash'][:12]}",
             "next_payment_date": result["expires_at"],
+            "proof": result["proof"],
         }
 
     def validate_license(self, email, license_key, device_id, force=False):
@@ -2932,6 +1656,7 @@ class MakeCodeLicenseClient:
             "license_key": result["code"],
             "subscription_id": f"code:{result['code_hash'][:12]}",
             "next_payment_date": result["expires_at"],
+            "proof": result["proof"],
         }
 
     # --- decidir si hace falta consultar a Make ---
@@ -2950,7 +1675,7 @@ class MakeCodeLicenseClient:
         última vez, para no volver a consultar enseguida."""
         state = self._state()
         if state is not None and self._state_provider:
-            state["subscription_checked_at"] = dt.datetime.utcnow().isoformat()
+            state["subscription_checked_at"] = dt.datetime.now(dt.UTC).isoformat()
 
     def _local_validation(self, email, license_key):
         """Devuelve la respuesta "activa" basada solo en lo guardado localmente,
@@ -3000,6 +1725,8 @@ class ModernOrganizadorGUI(tk.Tk):
 
     def __init__(self):
         super().__init__()
+        # Pedidos de los hilos de trabajo para la ventana (ver `_post_ui`).
+        self._cola_ui = queue.Queue()
         self.title(f"{APP_NAME} {APP_VERSION} - Organizador de Archivos")
         # Preferencias de interfaz (por ahora solo el modo oscuro), guardadas
         # en disco para recordar la elección la próxima vez que se abra la app.
@@ -3018,8 +1745,13 @@ class ModernOrganizadorGUI(tk.Tk):
         self.api_client = MakeCodeLicenseClient(
             LICENSE_REDEEM_URL, LICENSE_SIGNING_SECRET,
             state_provider=lambda: self.license_manager.state,
+            public_key_pem=LICENSE_PUBLIC_KEY,
         )
+        # La licencia guardada solo cuenta si la respalda una respuesta firmada (B5).
+        self.license_manager.proof_verifier = self.api_client.verify_proof
         self.organizador = ModernOrganizadorArchivos()  # Lógica de categorías/fechas/duplicados.
+        self._reglas = []
+        self._cargar_reglas()  # Reglas propias del usuario («si contiene X, va a Y»).
         self.invoice_extractor = InvoiceExtractor()  # Lectura de facturas (pestaña "Facturas").
 
         # --- Variables de Tkinter: ligan el estado de la app a los widgets ---
@@ -3027,7 +1759,9 @@ class ModernOrganizadorGUI(tk.Tk):
         self.directorio_destino = tk.StringVar()
         self.organizar_por_categoria = tk.BooleanVar(value=True)
         self.organizar_por_fecha = tk.BooleanVar(value=True)
-        self.detectar_recibos = tk.BooleanVar(value=True)
+        # Apagado por defecto: leer cada imagen con OCR es lento (B11). Quien lo
+        # necesite lo activa; el resumen muestra el tiempo estimado.
+        self.detectar_recibos = tk.BooleanVar(value=False)
         self.eliminar_duplicados = tk.BooleanVar(value=True)
         self.mover_en_vez_de_copiar = tk.BooleanVar(value=True)
         # Opción para borrar, al terminar, las carpetas que hayan quedado vacías en el
@@ -3107,13 +1841,13 @@ class ModernOrganizadorGUI(tk.Tk):
         # borrar lo viejo de la cuarentena) se hacen un momento después.
         # Ojo: corren en el hilo de la interfaz (salvo la purga, que lanza su
         # propio hilo), solo que no retrasan la aparición de la ventana.
+        self.after(100, self._procesar_cola_ui)
+        self.after(5000, self._buscar_actualizacion)
         self.after(700, self._mostrar_avisos_licencia)
-        self.after(1200, self._sincronizar_licencia_silenciosa)
+        self.after(1200, lambda: self._sincronizar_licencia_silenciosa(forzar_intento=True))
         self.after(1400, self._ofrecer_reanudar_proceso)
         self.after(3000, self._purgar_cuarentena_automatica)
-        self.bind("<FocusIn>", lambda _: self._sincronizar_licencia_silenciosa())
-        # Hace el "warm_up" del cliente de licencias en segundo plano (con Make no hace nada).
-        threading.Thread(target=self.api_client.warm_up, daemon=True).start()
+        self.bind("<FocusIn>", self._al_enfocar_ventana)
 
     def _configurar_tamano_inicial(self):
         """Calcula un tamaño de ventana inicial razonable según la
@@ -3265,6 +1999,10 @@ class ModernOrganizadorGUI(tk.Tk):
             return "premium"
 
         state = self.license_manager.state
+        if state.get("status") == "active" and self.license_manager.needs_online_check():
+            # Licencia sin respaldo firmado o reloj atrasado: se muestra como sin
+            # licencia hasta confirmarla con el servidor.
+            return DEFAULT_PLAN_CODE
         raw_plan_code = state.get("subscription_plan_code", "").strip()
         if state.get("status") == "active" and not raw_plan_code:
             return "legacy"
@@ -3349,7 +2087,6 @@ class ModernOrganizadorGUI(tk.Tk):
     def _ofrecer_compra_al_agotar_usos(self, plan_code, usage_info):
         """Muestra un diálogo cuando se agotan los usos, ofreciendo renovar o cambiar de plan."""
         plan_name = self._nombre_plan(plan_code)
-        plan_links = self._plan_links()
 
         dialogo = tk.Toplevel(self)
         dialogo.title("Usos agotados")
@@ -3445,26 +2182,34 @@ class ModernOrganizadorGUI(tk.Tk):
                 "info",
             )
 
-    def _iterar_archivos_elegibles(self, origen, extension_filtrada):
+    def _iterar_archivos_elegibles(self, origen, extension_filtrada, organizar_todos=None):
         """Recorre `origen` (y todas sus subcarpetas) y va entregando, uno
         por uno, los archivos que corresponde procesar: si el filtro por
         tipo está activo (`organizar_todos` en `False`), solo entrega los
         que coincidan con `extension_filtrada`. Es un generador (`yield`)
         para poder recorrer carpetas enormes sin cargar toda la lista en
         memoria de una vez."""
+        if organizar_todos is None:
+            # Desde un hilo de trabajo hay que pasar el valor: Tkinter solo se
+            # puede leer en el hilo de la ventana.
+            organizar_todos = self.organizar_todos.get()
+        almacenamiento_app = canonical(get_app_storage_dir())
         for root, dirnames, files in walk_files(origen):
+            # Nunca se recorre la carpeta de datos de la app (licencia, diario,
+            # cuarentena), aunque esté dentro del origen elegido.
+            dirnames[:] = [d for d in dirnames if not is_within(Path(root) / d, almacenamiento_app)]
             dirnames.sort(key=str.lower)
             for nombre_archivo in sorted(files, key=self.organizador.clave_orden_personalizada):
                 extension = Path(nombre_archivo).suffix.lower()
-                if not self.organizar_todos.get() and extension != extension_filtrada:
+                if not organizar_todos and extension != extension_filtrada:
                     continue
                 yield str(Path(root) / nombre_archivo)
 
-    def _construir_lista_archivos_elegibles(self, origen, extension_filtrada, limite=None):
+    def _construir_lista_archivos_elegibles(self, origen, extension_filtrada, limite=None, organizar_todos=None):
         """Igual que `_iterar_archivos_elegibles`, pero devuelve una lista
         completa (parando en `limite` archivos si se indica uno)."""
         archivos = []
-        for ruta_archivo in self._iterar_archivos_elegibles(origen, extension_filtrada):
+        for ruta_archivo in self._iterar_archivos_elegibles(origen, extension_filtrada, organizar_todos):
             archivos.append(ruta_archivo)
             if limite is not None and len(archivos) >= limite:
                 break
@@ -3848,6 +2593,8 @@ class ModernOrganizadorGUI(tk.Tk):
         style.configure("Titulo.TLabel", font=(FONT_UI, _fs(26), "bold"), background=paleta["bg_app"], foreground=paleta["text_primary"])
         style.configure("Subtitulo.TLabel", font=(FONT_UI, _fs(11)), background=paleta["bg_app"], foreground=paleta["text_secondary"])
         style.configure("Footer.TLabel", font=(FONT_UI, _fs(8)), background=paleta["bg_app"], foreground=paleta["text_secondary"])
+        # Texto secundario dentro de ventanas y tarjetas (explicaciones cortas).
+        style.configure("Muted.TLabel", font=(FONT_UI, _fs(9)), background=paleta["bg_app"], foreground=paleta["text_secondary"])
         style.configure("Card.TLabelframe", background=paleta["bg_card"], bordercolor=paleta["border"], borderwidth=1, relief="solid")
         style.configure(
             "Card.TLabelframe.Label", background=paleta["bg_card"], foreground=paleta["text_primary"], font=(FONT_UI, _fs(11), "bold")
@@ -3981,6 +2728,8 @@ class ModernOrganizadorGUI(tk.Tk):
         # Barra de título de Windows en oscuro/claro según el tema (ventana
         # principal y cualquier ventana emergente que esté abierta).
         oscuro = paleta is TEMA_OSCURO
+        if self.__dict__.get("invoice_tree") is not None:
+            self.invoice_tree.tag_configure("revisar", foreground=paleta["log_advertencia"])
         aplicar_barra_titulo(self, oscuro)
         for ventana in self.winfo_children():
             if isinstance(ventana, tk.Toplevel):
@@ -4327,6 +3076,21 @@ class ModernOrganizadorGUI(tk.Tk):
         self._buttons.append(btn_deshacer)
         self._feature_controls["undo_organization"] = btn_deshacer
 
+        extras = [
+            ("Vista previa", self.vista_previa, 4, 0),
+            ("Historial", self.mostrar_historial, 4, 1),
+            ("Reglas propias", self.editar_reglas, 5, 0),
+        ]
+        for text, command, row, column in extras:
+            btn = ttk.Button(btn_frame, text=text, command=command, style="Secondary.TButton", width=24)
+            btn.grid(row=row, column=column, sticky="ew", padx=6, pady=(0, 6))
+            self._buttons.append(btn)
+        self._boton_vigilancia = ttk.Button(
+            btn_frame, text="Vigilar carpeta: no", command=self.alternar_vigilancia, style="Secondary.TButton", width=24
+        )
+        self._boton_vigilancia.grid(row=5, column=1, sticky="ew", padx=6, pady=(0, 6))
+        self._buttons.append(self._boton_vigilancia)
+
     def _crear_panel_facturas(self, parent):
         """Panel "Extractor de facturas": botones para elegir facturas
         sueltas o una carpeta completa, exportar a CSV y limpiar
@@ -4344,6 +3108,7 @@ class ModernOrganizadorGUI(tk.Tk):
             ("Seleccionar facturas", self.seleccionar_facturas),
             ("Analizar carpeta", self.seleccionar_carpeta_facturas),
             ("Exportar CSV", self.exportar_facturas_csv),
+            ("Exportar Excel", self.exportar_facturas_excel),
             ("Limpiar", self.limpiar_facturas_extraidas),
         ]:
             button = ttk.Button(actions, text=text, command=command, style="Secondary.TButton")
@@ -4351,7 +3116,7 @@ class ModernOrganizadorGUI(tk.Tk):
             self._buttons.append(button)
             self._invoice_buttons.append(button)
 
-        columns = ("archivo", "proveedor", "numero", "fecha", "nit", "total", "estado")
+        columns = ("archivo", "proveedor", "numero", "fecha", "nit", "nit_verificacion", "total", "estado")
         table_frame = ttk.Frame(invoice_frame)
         table_frame.grid(row=1, column=0, sticky="nsew")
         table_frame.columnconfigure(0, weight=1)
@@ -4364,6 +3129,7 @@ class ModernOrganizadorGUI(tk.Tk):
             "numero": "Factura",
             "fecha": "Fecha",
             "nit": "NIT/ID",
+            "nit_verificacion": "Dígito NIT",
             "total": "Total",
             "estado": "Estado",
         }
@@ -4372,18 +3138,25 @@ class ModernOrganizadorGUI(tk.Tk):
             "proveedor": 160,
             "numero": 90,
             "fecha": 80,
-            "nit": 100,
-            "total": 90,
-            "estado": 70,
+            "nit": 110,
+            "nit_verificacion": 80,
+            "total": 100,
+            "estado": 80,
         }
         for column in columns:
             self.invoice_tree.heading(column, text=headings[column])
+            # Columnas ajustables con el mouse; el ancho mínimo evita que se oculten.
             self.invoice_tree.column(column, width=widths[column], minwidth=60, stretch=column in {"archivo", "proveedor"})
         self.invoice_tree.grid(row=0, column=0, sticky="nsew")
         self.invoice_tree.bind("<Double-1>", self._mostrar_detalle_factura)
+        self.invoice_tree.tag_configure("revisar", foreground=self._paleta()["log_advertencia"])
         scrollbar = ttk.Scrollbar(table_frame, orient="vertical", command=self.invoice_tree.yview)
-        self.invoice_tree.configure(yscrollcommand=scrollbar.set)
+        scroll_x = ttk.Scrollbar(table_frame, orient="horizontal", command=self.invoice_tree.xview)
+        self.invoice_tree.configure(yscrollcommand=scrollbar.set, xscrollcommand=scroll_x.set)
         scrollbar.grid(row=0, column=1, sticky="ns")
+        scroll_x.grid(row=1, column=0, sticky="ew")
+        # Texto completo de la celda al pasar el mouse (las columnas angostas lo cortan).
+        self._tooltip_facturas = TooltipCelda(self.invoice_tree, self._paleta)
 
     def _crear_selector_directorio(self, parent, label, variable, command, tutorial_key=None):
         """Widget reutilizable: una etiqueta, un campo de texto (con la
@@ -4874,78 +3647,72 @@ class ModernOrganizadorGUI(tk.Tk):
                 "Faltan 3 días o menos para que se bloqueen las funciones de esa licencia si no se renueva el pago.",
             )
 
-    def _sincronizar_licencia_silenciosa(self):
-        """Revisa el estado de la licencia sin interrumpir al usuario con
-        diálogos de error. Se llama al arrancar y cada vez que la ventana
-        recupera el foco (por ejemplo, cuando el usuario vuelve de pagar en
-        el navegador).
+    # Mínimo entre dos revisiones automáticas de la licencia, salgan bien o mal.
+    # Sin esta espera, sin internet cada cambio de foco volvía a intentar
+    # (congelando la ventana hasta 15 s y gastando créditos de Make).
+    INTERVALO_SYNC_LICENCIA = 12 * 60 * 60
 
-        Dos casos posibles:
-        1. Hay una compra "pendiente" (el usuario iba a pagar un plan pero
-           todavía no hay licencia local): se llama a `resolve_subscription`.
-           Con el cliente por código (`MakeCodeLicenseClient`) la respuesta
-           siempre es `activation_required`, así que aquí no pasa nada: el
-           cliente activa escribiendo en "Verificar licencia" el código que
-           le llegó por correo. (La activación automática de esta rama era
-           del flujo antiguo del Sheet.)
-        2. Ya hay una licencia activada localmente: se revalida con
-           `validate_license(force=False)`, que solo consulta a Make cerca
-           del vencimiento (ver `MakeCodeLicenseClient`), y se actualiza el
-           estado en silencio.
-        """
+    def _al_enfocar_ventana(self, event):
+        """`<FocusIn>` llega por cada widget que recibe el foco; solo interesa
+        cuando la ventana principal vuelve a primer plano."""
+        if event.widget is self:
+            self._sincronizar_licencia_silenciosa()
+
+    def _sincronizar_licencia_silenciosa(self, forzar_intento=False):
+        """Revisión automática de la licencia (al abrir la app y al volver a
+        la ventana), sin bloquear la interfaz.
+
+        - Corre la consulta en un hilo; la ventana sigue respondiendo.
+        - Espera al menos `INTERVALO_SYNC_LICENCIA` entre intentos, fallen o no.
+        - Consulta a Make solo si hace falta: cerca del vencimiento (lo decide
+          `validate_license`) o si la licencia guardada no tiene respaldo
+          firmado o el reloj se atrasó (`needs_online_check`)."""
         if self.license_manager.has_local_unrestricted_access():
             self.actualizar_estado_licencia()
             return
-
         state = self.license_manager.state
-        pending_email = state.get("subscription_email", "").strip()
-        pending_plan_code = state.get("subscription_plan_code", "").strip()
-
-        if pending_email and pending_plan_code and (not state.get("license_key") or not state.get("email")):
-            try:
-                response = self.api_client.resolve_subscription(pending_email, pending_plan_code)
-            except LicensingError:
-                return
-
-            status = response.get("status", "")
-            license_key = response.get("license_key")
-            if license_key and status in {"authorized", "active"}:
-                try:
-                    activated, _ = self._registrar_licencia_confirmada(
-                        response.get("email", pending_email),
-                        license_key,
-                        subscription_id=response.get("subscription_id", ""),
-                        subscription_plan_code=response.get("plan_code", pending_plan_code),
-                        subscription_expires_at=response.get("next_payment_date", ""),
-                    )
-                except LicensingError:
-                    return
-                if not activated:
-                    return
-                self.actualizar_estado_licencia()
-                self._mostrar_avisos_licencia()
-                DialogosTema.showinfo("Licencia activada", "Tu compra fue confirmada y la app ya quedó desbloqueada.")
+        if not (state.get("license_key") and state.get("email")):
             return
+        if self.__dict__.get("_sync_licencia_en_curso"):
+            return
+        ahora = time.monotonic()
+        ultimo = self.__dict__.get("_ultimo_sync_licencia")
+        if not forzar_intento and ultimo is not None and ahora - ultimo < self.INTERVALO_SYNC_LICENCIA:
+            return
+        self._ultimo_sync_licencia = ahora
+        self._sync_licencia_en_curso = True
+        email, license_key = state["email"], state["license_key"]
+        forzar = self.license_manager.needs_online_check()
+        device_id = self.license_manager.get_device_id()
 
-        if state.get("license_key") and state.get("email"):
-            try:
-                response = self.api_client.validate_license(
-                    state["email"], state["license_key"], self.license_manager.get_device_id()
-                )
-            except LicensingError:
-                return
+        def trabajo():
+            return self.api_client.validate_license(email, license_key, device_id, force=forzar)
 
-            if response.get("status") == "active":
-                self.license_manager.activate_local(
-                    state["email"],
-                    state["license_key"],
-                    subscription_id=response.get("subscription_id", state.get("subscription_id", "")),
-                    subscription_plan_code=response.get("plan_code", state.get("subscription_plan_code", "")),
-                    subscription_expires_at=response.get("next_payment_date", state.get("subscription_expires_at", "")),
-                )
-            else:
-                self.license_manager.set_validation_status("inactive")
-            self.actualizar_estado_licencia()
+        self._en_segundo_plano(trabajo, self._aplicar_sync_licencia, self._fallo_sync_licencia)
+
+    def _fallo_sync_licencia(self, exc):
+        """Sin conexión u otra falla: se deja todo como estaba y se reintenta
+        en la próxima ventana de revisión."""
+        self._sync_licencia_en_curso = False
+        LOGGER.info("Revisión automática de licencia sin éxito: %s", exc)
+        self.actualizar_estado_licencia()
+
+    def _aplicar_sync_licencia(self, response):
+        """Guarda el resultado de la revisión automática (hilo de la ventana)."""
+        self._sync_licencia_en_curso = False
+        state = self.license_manager.state
+        if response.get("status") == "active":
+            self.license_manager.activate_local(
+                state.get("email", ""),
+                response.get("license_key", state.get("license_key", "")),
+                subscription_id=response.get("subscription_id", state.get("subscription_id", "")),
+                subscription_plan_code=response.get("plan_code", state.get("subscription_plan_code", "")),
+                subscription_expires_at=response.get("next_payment_date", state.get("subscription_expires_at", "")),
+                proof=response.get("proof"),
+            )
+        else:
+            self.license_manager.set_validation_status("inactive")
+        self.actualizar_estado_licencia()
 
     def _registrar_licencia_confirmada(
         self,
@@ -4965,10 +3732,11 @@ class ModernOrganizadorGUI(tk.Tk):
             return False, activation.get("message", "No se pudo activar la licencia en este equipo.")
         self.license_manager.activate_local(
             email,
-            license_key,
+            activation.get("license_key", license_key),
             subscription_id=activation.get("subscription_id", subscription_id),
             subscription_plan_code=activation.get("plan_code", subscription_plan_code),
             subscription_expires_at=activation.get("next_payment_date", subscription_expires_at),
+            proof=activation.get("proof"),
         )
         return True, ""
 
@@ -5008,7 +3776,9 @@ class ModernOrganizadorGUI(tk.Tk):
         self.estadisticas["categorias"].set(str(categorias))
         self.progreso.configure(maximum=max(total_archivos, 1), value=min(revisados, total_archivos))
 
-    def _registrar_evento_recuperacion(self, journal_buffer, index, status, origen, destino="", categoria="", file_hash=""):
+    def _registrar_evento_recuperacion(
+        self, journal_buffer, index, status, origen, destino="", categoria="", file_hash="", **extra
+    ):
         """Agrega una línea al "diario" en memoria (`journal_buffer`) por
         cada archivo procesado, sin escribir a disco todavía (eso lo hace
         `_vaciar_buffer_recuperacion` en lotes, para no golpear el disco
@@ -5020,20 +3790,28 @@ class ModernOrganizadorGUI(tk.Tk):
             "destino": str(destino),
             "categoria": categoria,
             "hash": file_hash,
-            "timestamp": dt.datetime.utcnow().isoformat(),
+            "timestamp": dt.datetime.now(dt.UTC).replace(tzinfo=None).isoformat(),
         }
+        payload.update(extra)
         journal_buffer.append(json.dumps(payload, ensure_ascii=False) + "\n")
 
     @staticmethod
-    def _vaciar_buffer_recuperacion(journal_handle, journal_buffer):
-        """Escribe a disco todo lo acumulado en el buffer del diario y lo
-        vacía. Escribir en lotes (en vez de línea por línea) es mucho más
-        rápido cuando se procesan muchos archivos."""
-        if not journal_buffer:
-            return
-        journal_handle.writelines(journal_buffer)
+    def _vaciar_buffer_recuperacion(journal_handle, journal_buffer, sincronizar=False):
+        """Escribe a disco lo acumulado en el buffer del diario y lo vacía.
+
+        Con `sincronizar=True` además fuerza la escritura física (`fsync`), de
+        modo que ni un apagón borra esas líneas. Se sincroniza por lotes (y al
+        terminar), porque hacerlo con cada archivo haría lentas las carpetas
+        grandes; la línea "pending" previa a cada movimiento cubre el resto."""
+        if journal_buffer:
+            journal_handle.writelines(journal_buffer)
+            journal_buffer.clear()
         journal_handle.flush()
-        journal_buffer.clear()
+        if sincronizar:
+            try:
+                os.fsync(journal_handle.fileno())
+            except (OSError, ValueError):
+                pass
 
     def _persistir_resumen_parcial(self, revisados):
         """Guarda el progreso general (`process_state.json`) cada cierto
@@ -5125,6 +3903,7 @@ class ModernOrganizadorGUI(tk.Tk):
         self.organizador.estadisticas["procesados"] = snapshot["procesados"]
         self.organizador.estadisticas["duplicados"] = snapshot["duplicados"]
         self.organizador.estadisticas["errores"] = snapshot["errores"]
+        self.organizador.estadisticas["ya_organizados"] = snapshot.get("ya_organizados", 0)
         self.organizador.estadisticas["categorias_usadas"] = set(snapshot["categorias_usadas"])
         self._preparar_estado_visual_ejecucion(
             len(files),
@@ -5140,16 +3919,27 @@ class ModernOrganizadorGUI(tk.Tk):
         self._iniciar_hilo_organizacion(files, state, start_index=next_index)
 
     def seleccionar_origen(self):
-        """Abre el diálogo del sistema para elegir la carpeta de origen."""
+        """Abre el diálogo del sistema para elegir la carpeta de origen.
+        Si es una carpeta protegida (sistema, programas, la carpeta de usuario
+        completa o los datos de la app), avisa en el momento y no la toma."""
         seleccionado = filedialog.askdirectory(title="Seleccionar directorio de origen")
         if seleccionado:
+            motivo = protected_folder_reason(seleccionado, app_storage=get_app_storage_dir(), as_source=True)
+            if motivo:
+                DialogosTema.showwarning("Carpeta no permitida", motivo)
+                return
             self.directorio_origen.set(seleccionado)
             self.log("Directorio de origen seleccionado.", "info")
 
     def seleccionar_destino(self):
-        """Abre el diálogo del sistema para elegir la carpeta de destino."""
+        """Abre el diálogo del sistema para elegir la carpeta de destino
+        (con la misma protección de carpetas del sistema que el origen)."""
         seleccionado = filedialog.askdirectory(title="Seleccionar directorio de destino")
         if seleccionado:
+            motivo = protected_folder_reason(seleccionado, app_storage=get_app_storage_dir(), as_source=False)
+            if motivo:
+                DialogosTema.showwarning("Carpeta no permitida", motivo)
+                return
             self.directorio_destino.set(seleccionado)
             self.log("Directorio de destino seleccionado.", "info")
 
@@ -5180,7 +3970,7 @@ class ModernOrganizadorGUI(tk.Tk):
         paths = filedialog.askopenfilenames(
             title="Seleccionar facturas",
             filetypes=[
-                ("Facturas e imagenes", "*.pdf *.png *.jpg *.jpeg *.bmp *.tiff *.webp *.txt *.csv *.xml"),
+                ("Facturas e imágenes", "*.pdf *.png *.jpg *.jpeg *.bmp *.tiff *.webp *.txt *.csv *.xml"),
                 ("Todos los archivos", "*.*"),
             ],
         )
@@ -5260,7 +4050,7 @@ class ModernOrganizadorGUI(tk.Tk):
         `_iniciar_extraccion_facturas`): procesa cada factura una por una.
         Tkinter no es seguro de tocar desde otro hilo, así que cada
         actualización de la interfaz (agregar fila, mover progreso) se
-        programa con `self.after(0, ...)`, que la ejecuta en el hilo
+        programa con `self._post_ui(...)`, que la ejecuta en el hilo
         principal en cuanto pueda.
 
         Con la demo, cada factura leída bien descuenta una de la demo y, al
@@ -5269,12 +4059,12 @@ class ModernOrganizadorGUI(tk.Tk):
         for index, path in enumerate(paths, start=1):
             result = self.invoice_extractor.extract(path)
             revisadas = index
-            self.after(0, self._agregar_factura_extraida, result)
-            self.after(0, self._actualizar_progreso_facturas, index)
+            self._post_ui(self._agregar_factura_extraida, result)
+            self._post_ui(self._actualizar_progreso_facturas, index)
             if es_demo and self._factura_cuenta_para_demo(result):
                 if self.license_manager.consume_demo("invoices", 1) <= 0:
                     break
-        self.after(0, self._finalizar_extraccion_facturas, revisadas, es_demo, len(paths) - revisadas)
+        self._post_ui(self._finalizar_extraccion_facturas, revisadas, es_demo, len(paths) - revisadas)
 
     def _agregar_factura_extraida(self, result):
         """Agrega una fila a la tabla de facturas con el resultado de una
@@ -5293,9 +4083,11 @@ class ModernOrganizadorGUI(tk.Tk):
                 result.get("numero", ""),
                 result.get("fecha", ""),
                 result.get("nit", ""),
+                result.get("nit_verificacion", ""),
                 result.get("total", ""),
                 result.get("estado", ""),
             ),
+            tags=("revisar",) if result.get("nit_verificacion") == "revisar" else (),
         )
 
     def _actualizar_progreso_facturas(self, value):
@@ -5325,7 +4117,7 @@ class ModernOrganizadorGUI(tk.Tk):
             f"Sin texto o error: {error_count}"
         )
         if not es_demo:
-            DialogosTema.showinfo("Extraccion finalizada", mensaje)
+            DialogosTema.showinfo("Extracción finalizada", mensaje)
             return
 
         quedan = self.license_manager.demo_info()["invoices_left"]
@@ -5334,10 +4126,10 @@ class ModernOrganizadorGUI(tk.Tk):
             mensaje += f"\n\nSe alcanzó el límite de la demo: {sin_procesar} factura(s) no se procesaron."
         if quedan > 0:
             mensaje += f"\n\nDemo: te quedan {quedan} factura(s). Las que no se pudieron leer no se descontaron."
-            DialogosTema.showinfo("Extraccion finalizada", mensaje)
+            DialogosTema.showinfo("Extracción finalizada", mensaje)
             return
         if self._dialogo_opciones(
-            "Extraccion finalizada",
+            "Extracción finalizada",
             "Usaste las facturas de la demo",
             mensaje + "\n\nCon una licencia extraes todas las facturas que necesites y las exportas a CSV.",
             [("comprar", "Ver licencias", True), ("cerrar", "Cerrar", False)],
@@ -5345,37 +4137,43 @@ class ModernOrganizadorGUI(tk.Tk):
             self.comprar_licencia()
 
     def exportar_facturas_csv(self):
-        """Guarda todos los resultados extraídos hasta ahora en un archivo
-        CSV que el usuario elige, con codificación `utf-8-sig` (para que
-        Excel en Windows lea bien las tildes y la ñ)."""
+        """Guarda los resultados en un CSV (UTF-8 con BOM, para que Excel en
+        Windows lea bien tildes y ñ). Ningún texto de una factura puede
+        convertirse en fórmula al abrirlo (ver `csv_safe`)."""
+        self._exportar_facturas("CSV", ".csv", write_csv)
+
+    def exportar_facturas_excel(self):
+        """Guarda los resultados en un libro de Excel (.xlsx) con montos como
+        números y una fila de totales."""
+        self._exportar_facturas("Excel", ".xlsx", write_xlsx)
+
+    def _exportar_facturas(self, nombre, extension, escribir):
         if not self.invoice_results:
-            DialogosTema.showinfo("Sin datos", "Primero extrae informacion de una o varias facturas.")
+            DialogosTema.showinfo("Sin datos", "Primero extrae la información de una o varias facturas.")
             return
         output_path = filedialog.asksaveasfilename(
-            title="Exportar facturas",
-            defaultextension=".csv",
-            filetypes=[("CSV", "*.csv")],
+            title=f"Exportar facturas a {nombre}",
+            defaultextension=extension,
+            filetypes=[(nombre, f"*{extension}")],
         )
         if not output_path:
             return
-        fields = ("archivo", "ruta", "proveedor", "numero", "fecha", "nit", "email", "subtotal", "iva", "total", "confianza", "estado")
         try:
-            with open(output_path, "w", newline="", encoding="utf-8-sig") as handle:
-                writer = csv.DictWriter(handle, fieldnames=fields)
-                writer.writeheader()
-                for result in self.invoice_results:
-                    writer.writerow({field: result.get(field, "") for field in fields})
-        except OSError as exc:
-            DialogosTema.showerror("No se pudo exportar", str(exc))
+            escribir(self.invoice_results, output_path)
+        except (OSError, ImportError) as exc:
+            DialogosTema.showerror(
+                "No se pudo exportar",
+                f"{exc}\n\nSi el archivo está abierto en Excel, ciérralo e inténtalo de nuevo.",
+            )
             return
-        self.log(f"Facturas exportadas a CSV: {output_path}", "exito")
-        DialogosTema.showinfo("CSV exportado", "La informacion extraida fue exportada correctamente.")
+        self.log(f"Facturas exportadas a {nombre}: {output_path}", "exito")
+        DialogosTema.showinfo(f"{nombre} exportado", "La información extraída se exportó correctamente.")
 
     def limpiar_facturas_extraidas(self, confirm=True):
         """Vacía la tabla de facturas y la barra de progreso. Pide
         confirmación salvo que `confirm=False` (se usa así internamente,
         por ejemplo antes de empezar una extracción nueva)."""
-        if confirm and self.invoice_results and not DialogosTema.askyesno("Limpiar facturas", "Deseas limpiar los resultados extraidos?"):
+        if confirm and self.invoice_results and not DialogosTema.askyesno("Limpiar facturas", "¿Deseas limpiar los resultados extraídos?"):
             return
         self.invoice_results = []
         if self.invoice_tree is not None:
@@ -5409,20 +4207,39 @@ class ModernOrganizadorGUI(tk.Tk):
         wrapper = ttk.Frame(dialog, padding=14)
         wrapper.pack(fill=tk.BOTH, expand=True)
 
-        summary = (
-            f"Archivo: {result.get('archivo', '')}\n"
-            f"Proveedor: {result.get('proveedor', '')}\n"
-            f"Factura: {result.get('numero', '')}\n"
-            f"Fecha: {result.get('fecha', '')}\n"
-            f"NIT/ID: {result.get('nit', '')}\n"
-            f"Subtotal: {result.get('subtotal', '')} | IVA: {result.get('iva', '')} | Total: {result.get('total', '')}\n"
-            f"Confianza: {result.get('confianza', '')} | Estado: {result.get('estado', '')}\n"
-            f"Ruta: {result.get('ruta', '')}\n"
+        ttk.Label(
+            wrapper,
+            text=f"{result.get('archivo', '')}  ·  Confianza {result.get('confianza', '')}  ·  {result.get('origen', '') or 'Sin origen'}",
+            font=(FONT_UI, _fs(10), "bold"),
+        ).pack(anchor=tk.W)
+        ttk.Label(
+            wrapper,
+            text="Corrige aquí lo que la lectura automática haya detectado mal; los cambios se usan al exportar.",
+            style="Muted.TLabel",
+            wraplength=720,
+        ).pack(anchor=tk.W, pady=(2, 8))
+        form = ttk.Frame(wrapper)
+        form.pack(fill=tk.X)
+        campos = (
+            ("proveedor", "Proveedor"), ("numero", "Factura"), ("fecha", "Fecha"), ("nit", "NIT/ID"),
+            ("email", "Correo"), ("subtotal", "Subtotal"), ("iva", "IVA"), ("total", "Total"),
         )
-        ttk.Label(wrapper, text=summary, justify=tk.LEFT, wraplength=720).pack(fill=tk.X, anchor=tk.W, pady=(0, 8))
+        variables = {}
+        for indice, (clave, etiqueta) in enumerate(campos):
+            fila, columna = divmod(indice, 2)
+            ttk.Label(form, text=etiqueta).grid(row=fila, column=columna * 2, sticky=tk.W, padx=(0, 6), pady=3)
+            variables[clave] = tk.StringVar(value=str(result.get(clave, "")))
+            ttk.Entry(form, textvariable=variables[clave], width=34).grid(
+                row=fila, column=columna * 2 + 1, sticky="ew", padx=(0, 16), pady=3
+            )
+        form.columnconfigure(1, weight=1)
+        form.columnconfigure(3, weight=1)
+        ttk.Label(wrapper, text=f"Ruta: {result.get('ruta', '')}", style="Muted.TLabel", wraplength=720).pack(
+            anchor=tk.W, pady=(6, 6)
+        )
         text_box = scrolledtext.ScrolledText(
             wrapper,
-            height=16,
+            height=10,
             font=(FONT_MONO, _fs(9)),
             wrap=tk.WORD,
             bg=paleta["log_bg"],
@@ -5432,7 +4249,40 @@ class ModernOrganizadorGUI(tk.Tk):
         text_box.pack(fill=tk.BOTH, expand=True)
         text_box.insert(tk.END, result.get("texto", ""))
         text_box.configure(state="disabled")
-        ttk.Button(wrapper, text="Cerrar", command=dialog.destroy, style="Secondary.TButton").pack(anchor=tk.E, pady=(10, 0))
+
+        def guardar():
+            self._guardar_edicion_factura(selected[0], {clave: var.get().strip() for clave, var in variables.items()})
+            dialog.destroy()
+
+        botones = ttk.Frame(wrapper)
+        botones.pack(fill=tk.X, pady=(10, 0))
+        ttk.Button(botones, text="Cerrar", command=dialog.destroy, style="Secondary.TButton").pack(side=tk.RIGHT)
+        ttk.Button(botones, text="Guardar cambios", command=guardar, style="Accent.TButton").pack(side=tk.RIGHT, padx=(0, 8))
+
+    def _guardar_edicion_factura(self, iid, cambios):
+        """Aplica correcciones manuales a una factura extraída y refresca su
+        fila. Una factura corregida a mano queda con estado "revisada"."""
+        try:
+            result = self.invoice_results[int(iid)]
+        except (ValueError, IndexError):
+            return
+        modificados = {k: v for k, v in cambios.items() if str(result.get(k, "")) != v}
+        if not modificados:
+            return
+        result.update(modificados)
+        result["nit_verificacion"] = nit_status(result.get("nit", ""))
+        result["estado"] = "revisada"
+        if self.invoice_tree is not None and self.invoice_tree.exists(iid):
+            self.invoice_tree.item(
+                iid,
+                values=(
+                    result.get("archivo", ""), result.get("proveedor", ""), result.get("numero", ""),
+                    result.get("fecha", ""), result.get("nit", ""), result.get("nit_verificacion", ""),
+                    result.get("total", ""), result.get("estado", ""),
+                ),
+                tags=("revisar",) if result["nit_verificacion"] == "revisar" else (),
+            )
+        self.log(f"Factura corregida a mano: {result.get('archivo', '')} ({', '.join(modificados)}).", "info")
 
     def _cambiar_estado_botones_facturas(self, estado):
         """Habilita/deshabilita todos los botones de la pestaña de
@@ -5553,10 +4403,11 @@ class ModernOrganizadorGUI(tk.Tk):
         if response.get("status") == "active":
             self.license_manager.activate_local(
                 state["email"],
-                state["license_key"],
+                response.get("license_key", state["license_key"]),
                 subscription_id=response.get("subscription_id", state.get("subscription_id", "")),
                 subscription_plan_code=response.get("plan_code", state.get("subscription_plan_code", "")),
                 subscription_expires_at=response.get("next_payment_date", state.get("subscription_expires_at", "")),
+                proof=response.get("proof"),
             )
             self.actualizar_estado_licencia()
             self._mostrar_avisos_licencia()
@@ -5817,29 +4668,57 @@ class ModernOrganizadorGUI(tk.Tk):
 
     def analizar_directorio(self):
         """Botón "Analizar directorio": recorre el origen SIN mover ni
-        copiar nada, solo cuenta cuántos archivos hay por categoría (y
-        cuántos están vacíos, de 0 bytes), y vuelca el resumen en el
-        registro. Sirve para revisar antes de organizar de verdad."""
+        copiar nada y cuenta cuántos archivos hay por categoría (y cuántos
+        están vacíos). El recorrido corre en segundo plano, así que la
+        ventana no se congela con carpetas enormes."""
         origen = self.directorio_origen.get()
         if not origen or not os.path.exists(origen):
             DialogosTema.showwarning("Directorio inválido", "Selecciona un directorio de origen válido.")
             return
-
+        motivo = protected_folder_reason(origen, app_storage=get_app_storage_dir(), as_source=True)
+        if motivo:
+            DialogosTema.showwarning("Carpeta no permitida", motivo)
+            return
+        if self.__dict__.get("_escaneo_en_curso"):
+            return
+        self._escaneo_en_curso = True
+        self._cambiar_estado_botones("disabled")
         self.log("Analizando directorio...", "info")
-        categorias_count = {}
-        total_archivos = 0
-        archivos_vacios = 0
-        for root, _, files in walk_files(origen):
-            for nombre_archivo in sorted(files, key=self.organizador.clave_orden_personalizada):
-                total_archivos += 1
-                try:
-                    if os.path.getsize(os.path.join(root, nombre_archivo)) == 0:
-                        archivos_vacios += 1
-                except OSError:
-                    pass
-                categoria = self.organizador.obtener_categoria(Path(nombre_archivo).suffix, nombre_archivo)
-                categorias_count[categoria] = categorias_count.get(categoria, 0) + 1
+        self._en_segundo_plano(
+            lambda: self._contar_por_categoria(origen),
+            self._mostrar_analisis,
+            self._fallo_escaneo,
+        )
 
+    def _contar_por_categoria(self, origen):
+        """Cuenta archivos por categoría (corre en un hilo; no toca Tkinter)."""
+        categorias_count = {}
+        archivos_vacios = 0
+        total_archivos = 0
+        for ruta in self._iterar_archivos_elegibles(origen, "", organizar_todos=True):
+            total_archivos += 1
+            try:
+                if os.path.getsize(ruta) == 0:
+                    archivos_vacios += 1
+            except OSError:
+                pass
+            nombre = Path(ruta).name
+            categoria = self.organizador.obtener_categoria(Path(nombre).suffix, nombre)
+            categorias_count[categoria] = categorias_count.get(categoria, 0) + 1
+        return total_archivos, archivos_vacios, categorias_count
+
+    def _fallo_escaneo(self, exc):
+        """El recorrido de la carpeta falló (permisos, disco desconectado...)."""
+        self._escaneo_en_curso = False
+        self._cambiar_estado_botones("normal")
+        self.log(f"No se pudo revisar la carpeta: {exc}", "error")
+        DialogosTema.showerror("No se pudo revisar la carpeta", str(exc))
+
+    def _mostrar_analisis(self, resultado):
+        """Muestra en el registro el conteo de `_contar_por_categoria`."""
+        self._escaneo_en_curso = False
+        self._cambiar_estado_botones("normal")
+        total_archivos, archivos_vacios, categorias_count = resultado
         self.estadisticas["total"].set(str(total_archivos))
         self.estadisticas["categorias"].set(str(len(categorias_count)))
         self.log("=" * 50, "subtitulo")
@@ -5858,21 +4737,43 @@ class ModernOrganizadorGUI(tk.Tk):
             self.log(f"{categoria_ui}: {cantidad} archivo(s) ({porcentaje:.1f}%)")
         self.log("=" * 50, "subtitulo")
 
+    def _estimar_duracion(self, archivos, detectar_recibos):
+        """Texto con el tiempo aproximado de la organización.
+
+        Mover o copiar suele tomar centésimas de segundo por archivo; lo que
+        dispara el tiempo es el OCR de recibos (~1,5 s por imagen)."""
+        segundos = len(archivos) * 0.02
+        if detectar_recibos:
+            imagenes = sum(1 for ruta in archivos if self.organizador.es_imagen(Path(ruta).suffix))
+            segundos += imagenes * ModernOrganizadorArchivos.SEGUNDOS_OCR_POR_IMAGEN
+        if segundos < 60:
+            return "menos de 1 minuto"
+        minutos = round(segundos / 60)
+        return f"unos {minutos} minutos" if minutos < 90 else f"unas {round(minutos / 60, 1):g} horas"
+
+    def _describir_estructura(self):
+        """Cómo quedará el destino, según las opciones marcadas."""
+        partes = []
+        if self.organizar_por_fecha.get():
+            partes += ["Año", "Mes"]
+        if self.organizar_por_categoria.get():
+            partes.append("Tipo de archivo")
+        return " / ".join(partes) if partes else "todo en la carpeta de destino, sin subcarpetas"
+
     def iniciar_organizacion(self):
         """Botón "Iniciar organización": valida todo lo necesario (acceso,
-        rutas, filtro de tipo, uso mensual disponible), arma la lista
-        completa de archivos a procesar, muestra un resumen para que el
-        usuario confirme (con la demo, avisa si hay más archivos que cupo),
-        registra la corrida en `ProcessRecoveryManager`
-        (para poder reanudarla si algo falla) y arranca el hilo que
-        realmente mueve/copia los archivos.
+        rutas, filtro de tipo, uso mensual disponible) y arma la lista de
+        archivos EN SEGUNDO PLANO (una sola pasada por la carpeta). Con la
+        lista lista, `_confirmar_organizacion` muestra el resumen y, si el
+        usuario acepta, arranca el hilo que mueve/copia los archivos.
 
-        Importante: la lista de archivos se calcula UNA VEZ al confirmar
-        (`_construir_lista_archivos_elegibles`) y no se vuelve a escanear
-        la carpeta después; así, si se crean archivos nuevos en el origen
-        mientras se está organizando, no se procesan en esa misma corrida.
+        La lista se calcula UNA VEZ y no se vuelve a escanear la carpeta
+        después; así, si se crean archivos nuevos en el origen mientras se
+        organiza, no se procesan en esa misma corrida.
         """
         if not self._asegurar_acceso_funcion("organizar"):
+            return
+        if self.__dict__.get("_escaneo_en_curso") or self.__dict__.get("_run_in_progress"):
             return
 
         origen = self.directorio_origen.get()
@@ -5885,50 +4786,75 @@ class ModernOrganizadorGUI(tk.Tk):
             DialogosTema.showerror("Error", "Selecciona un directorio de destino.")
             return
         try:
-            origen_path, destino_path = validate_source_destination(origen, destino)
+            origen_path, destino_path = validate_source_destination(
+                origen, destino, app_storage=get_app_storage_dir()
+            )
         except PathSafetyError as exc:
             DialogosTema.showerror("Rutas no seguras", str(exc))
             return
         origen, destino = str(origen_path), str(destino_path)
-        if not self.organizar_todos.get() and not self.tipo_archivo_seleccionado.get():
+        organizar_todos = self.organizar_todos.get()
+        if not organizar_todos and not self.tipo_archivo_seleccionado.get():
             DialogosTema.showerror("Error", "Selecciona una extensión para filtrar.")
             return
+        if not self._asegurar_uso_mensual_disponible():
+            return
 
+        self._escaneo_en_curso = True
+        self._cambiar_estado_botones("disabled")
+        self.log("Revisando la carpeta de origen...", "info")
+        self._en_segundo_plano(
+            lambda: self._construir_lista_archivos_elegibles(origen, extension_filtrada, organizar_todos=organizar_todos),
+            lambda archivos: self._confirmar_organizacion(origen, destino, archivos),
+            self._fallo_escaneo,
+        )
+
+    def _confirmar_organizacion(self, origen, destino, archivos_planificados):
+        """Con la lista ya armada: muestra el resumen (con el tiempo
+        estimado y qué significa mover), y si el usuario acepta, registra la
+        corrida en `ProcessRecoveryManager` y arranca el hilo de trabajo."""
+        self._escaneo_en_curso = False
+        self._cambiar_estado_botones("normal")
+        archivos_elegibles = len(archivos_planificados)
+        if archivos_elegibles <= 0:
+            DialogosTema.showinfo("Sin archivos", "No se encontraron archivos compatibles con la selección actual.")
+            return
         plan_code = self._plan_code_activo()
         features = self._plan_features(plan_code)
         usage_info = self.license_manager.get_monthly_usage_info(plan_code, features)
-        archivos_elegibles = self._contar_archivos_elegibles(origen, extension_filtrada)
-        if not self._asegurar_uso_mensual_disponible():
-            return
-        if archivos_elegibles <= 0:
-            DialogosTema.showinfo("Sin archivos", "No se encontraron archivos compatibles con la seleccion actual.")
-            return
         self._current_run_limit = None
+        mover = self.mover_en_vez_de_copiar.get()
 
         resumen = [
             f"Origen: {origen}",
             f"Destino: {destino}",
             f"Archivos a organizar: {archivos_elegibles}",
             f"Tipo: {'Todos' if self.organizar_todos.get() else self.tipo_archivo_seleccionado.get()}",
-            f"Estructura final: Fecha / Tipo de archivo / orden numerico y alfabetico",
-            f"Carpetas por fecha: {'Sí' if self.organizar_por_fecha.get() else 'No'}",
+            f"Estructura final: {self._describir_estructura()}",
             f"Detección de recibos: {'Sí' if self.detectar_recibos.get() else 'No'}",
             f"Eliminar duplicados: {'Sí' if self.eliminar_duplicados.get() else 'No'}",
-            f"Mover archivos: {'Sí' if self.mover_en_vez_de_copiar.get() else 'No'}",
+            (
+                "Modo: MOVER. Los archivos salen del origen; si algo no te gusta, usa «Deshacer»."
+                if mover
+                else "Modo: COPIAR. El origen queda intacto."
+            ),
             (
                 "Eliminar carpetas vacías del origen: "
-                + (
-                    "Sí"
-                    if self.eliminar_carpetas_vacias.get() and self.mover_en_vez_de_copiar.get()
-                    else "No"
-                )
+                + ("Sí" if self.eliminar_carpetas_vacias.get() and mover else "No")
             ),
+            f"Tiempo estimado: {self._estimar_duracion(archivos_planificados, self.detectar_recibos.get())}",
         ]
+        if archivos_elegibles > UMBRAL_CORRIDA_GRANDE:
+            resumen.append("")
+            resumen.append(
+                f"⚠ Son más de {UMBRAL_CORRIDA_GRANDE:,} archivos".replace(",", ".")
+                + ". Revisa que el origen sea la carpeta que querías organizar"
+                + (" y recuerda que se MOVERÁN de su ubicación actual." if mover else ".")
+            )
         es_demo = self.license_manager.is_demo_active()
         if es_demo:
             quedan = self.license_manager.demo_info()["files_left"]
             if archivos_elegibles > quedan:
-                # Aviso de corte limpio: mejor saberlo antes que encontrar la carpeta a medias.
                 resumen.append("")
                 resumen.append(
                     f"⚠ DEMO: hay {archivos_elegibles} archivos, pero a tu demo le quedan {quedan}. "
@@ -5939,16 +4865,20 @@ class ModernOrganizadorGUI(tk.Tk):
             resumen.append("Los duplicados y los archivos con error no gastan la demo.")
             resumen.append("Podrás deshacer esta organización aunque la demo termine.")
         elif usage_info["limit"] is None:
-            resumen.append("Usos mensuales: Ilimitados")
+            resumen.append("Usos mensuales: ilimitados")
         else:
             resumen.append(f"Usos mensuales restantes: {usage_info['remaining']} de {usage_info['limit']}")
-            resumen.append("Esta organizacion consumira 1 uso.")
+            resumen.append("Esta organización consumirá 1 uso.")
         if not DialogosTema.askyesno("Confirmar organización", "\n".join(resumen)):
             self._current_run_limit = None
             return
+        self._lanzar_organizacion(origen, destino, archivos_planificados, es_demo)
 
+    def _lanzar_organizacion(self, origen, destino, archivos_planificados, es_demo):
+        """Registra la corrida (para reanudar y deshacer) y arranca el hilo de
+        trabajo con las opciones actuales de la ventana."""
+        mover = self.mover_en_vez_de_copiar.get()
         self.organizador.reset()
-        archivos_planificados = self._construir_lista_archivos_elegibles(origen, extension_filtrada)
         self.organizador.estadisticas["total_archivos"] = len(archivos_planificados)
         self._preparar_estado_visual_ejecucion(len(archivos_planificados))
         self.log(
@@ -5963,7 +4893,7 @@ class ModernOrganizadorGUI(tk.Tk):
                 "organizar_por_fecha": self.organizar_por_fecha.get(),
                 "detectar_recibos": self.detectar_recibos.get(),
                 "eliminar_duplicados": self.eliminar_duplicados.get(),
-                "mover_en_vez_de_copiar": self.mover_en_vez_de_copiar.get(),
+                "mover_en_vez_de_copiar": mover,
                 "eliminar_carpetas_vacias": self.eliminar_carpetas_vacias.get(),
                 "organizar_todos": self.organizar_todos.get(),
                 "tipo_archivo": self.tipo_archivo_seleccionado.get(),
@@ -5997,237 +4927,362 @@ class ModernOrganizadorGUI(tk.Tk):
         )
         hilo.start()
 
+    def _post_ui(self, callback, *args):
+        """Pide que `callback(*args)` se ejecute en el hilo de la ventana.
+
+        Los hilos de trabajo nunca tocan Tkinter directamente: dejan el pedido
+        en `self._cola_ui`, que la ventana revisa cada 100 ms
+        (`_procesar_cola_ui`). Así, cerrar la ventana a mitad de una corrida no
+        provoca errores de Tcl. Si la cola todavía no existe (pruebas que crean
+        la ventana a medias), se usa `after` como antes.
+        """
+        cola = self.__dict__.get("_cola_ui")  # no getattr: Tk delega atributos desconocidos
+        if cola is None:
+            self.after(0, callback, *args)
+            return
+        cola.put((callback, args))
+
+    def _procesar_cola_ui(self):
+        """Ejecuta en el hilo de la ventana los pedidos que dejaron los hilos de
+        trabajo y se vuelve a programar. Un pedido que falla se registra y no
+        detiene a los siguientes."""
+        cola = self.__dict__.get("_cola_ui")  # no getattr: Tk delega atributos desconocidos
+        if cola is None:
+            return
+        procesados = 0
+        while procesados < 500:
+            try:
+                callback, args = cola.get_nowait()
+            except queue.Empty:
+                break
+            procesados += 1
+            try:
+                callback(*args)
+            except Exception:
+                LOGGER.exception("Error al actualizar la interfaz desde un hilo de trabajo")
+        try:
+            self.after(100, self._procesar_cola_ui)
+        except tk.TclError:
+            pass
+
+    def _en_segundo_plano(self, trabajo, al_terminar, al_fallar=None):
+        """Corre `trabajo()` en un hilo y entrega su resultado a `al_terminar`
+        (o la excepción a `al_fallar`) en el hilo de la ventana."""
+
+        def ejecutar():
+            try:
+                resultado = trabajo()
+            except Exception as exc:  # se informa en la ventana, no se pierde
+                LOGGER.exception("Error en una tarea en segundo plano")
+                if al_fallar is not None:
+                    self._post_ui(al_fallar, exc)
+                return
+            self._post_ui(al_terminar, resultado)
+
+        threading.Thread(target=ejecutar, daemon=True).start()
+
+    @staticmethod
+    def _tamanos_repetidos(archivos):
+        """Tamaños (en bytes) que aparecen en dos o más archivos de la lista.
+
+        Dos archivos solo pueden ser duplicados si pesan exactamente lo mismo,
+        así que únicamente esos se leen enteros para calcular su hash. En una
+        carpeta típica esto evita leer la gran mayoría de los archivos.
+        """
+        vistos = set()
+        repetidos = set()
+        for ruta in archivos:
+            try:
+                tamano = os.stat(ruta).st_size
+            except OSError:
+                continue
+            if tamano in vistos:
+                repetidos.add(tamano)
+            else:
+                vistos.add(tamano)
+        return repetidos
+
     def _ejecutar_organizacion(self, archivos_planificados, run_state, start_index=0):
         """El corazón de la app: procesa uno por uno los archivos de
         `archivos_planificados`, empezando en `start_index` (0 si es una
         corrida nueva, o más adelante si se está reanudando una
         interrumpida). Corre en un hilo aparte (ver
         `_iniciar_hilo_organizacion`), así que cualquier actualización de
-        la interfaz se hace con `self.after(0, ...)` para que se ejecute
-        de forma segura en el hilo principal.
+        la interfaz pasa por `self._post_ui(...)`.
 
         Por cada archivo, en resumen:
         1. Si se pidió cancelar, se guarda el progreso como "interrumpido"
            y se corta ahí (se puede reanudar después).
         2. Si el archivo ya no existe, se cuenta como error y se salta.
         3. Si el archivo pesa 0 bytes se anota como "vacío" (se avisa al
-           final) y nunca se trata como duplicado: todos los vacíos tienen
-           el mismo hash.
-        4. Si está activa la eliminación de duplicados, se calcula su
-           hash; si ya se vio ese mismo hash antes, al mover va a la
-           cuarentena y al copiar simplemente no se copia.
-        5. Si no es duplicado, se calcula su categoría/fecha de destino,
-           se genera un nombre único si hace falta, se copia o mueve, y se
-           anota el resultado en el diario de recuperación.
-        6. Con la demo, cada archivo organizado con éxito descuenta uno; al
+           final) y nunca se trata como duplicado.
+        4. Si está activa la eliminación de duplicados y otro archivo de la
+           lista pesa lo mismo, se calcula su hash; si ya se vio ese mismo
+           hash antes, al mover va a la cuarentena y al copiar no se copia.
+        5. Si no es duplicado, se calcula su carpeta de destino. Si el archivo
+           YA está en esa carpeta (reorganizar una carpeta ya ordenada), se
+           deja tal cual: no se mueve ni se renombra.
+        6. Antes de mover o copiar se escribe en el diario la intención
+           ("pending"); después, el resultado. Si la luz se va justo en medio,
+           al reanudar o deshacer se sabe qué pasó con ese archivo.
+        7. Con la demo, cada archivo organizado con éxito descuenta uno; al
            llegar al tope se corta limpio y el resto queda sin tocar.
 
-        Al final, si se pidió y la corrida terminó completa moviendo
-        archivos, se borran las carpetas vacías del origen
-        (`_eliminar_carpetas_vacias`).
-
-        Cada evento (copiado, movido, duplicado, error) se anota en el
-        diario para que, si el proceso se corta, se sepa exactamente por
-        dónde iba y qué hashes ya se habían visto.
+        Un error con UN archivo (permisos, ruta muy larga, OCR que falla) se
+        registra y la corrida sigue con el siguiente. El diario se escribe a
+        disco con `fsync` cada `_recovery_batch_size` archivos y siempre al
+        salir, pase lo que pase.
         """
         destino_base = Path(run_state["destino"])
         organizar_por_categoria = bool(run_state.get("organizar_por_categoria", True))
         organizar_por_fecha = bool(run_state.get("organizar_por_fecha", True))
-        detectar_recibos = bool(run_state.get("detectar_recibos", True))
+        detectar_recibos = bool(run_state.get("detectar_recibos", False))
         eliminar_duplicados = bool(run_state.get("eliminar_duplicados", True))
         mover_archivos = bool(run_state.get("mover_en_vez_de_copiar", True))
-        # Solo se borran carpetas vacías si el usuario lo pidió Y se está moviendo
-        # (al copiar, el origen no se toca, así que no tiene sentido limpiarlo).
         eliminar_carpetas_vacias = bool(run_state.get("eliminar_carpetas_vacias", False)) and mover_archivos
         total_archivos = len(archivos_planificados)
         directorios_creados = set()
-        # Demo: se corta limpio en cuanto se organiza el último archivo que le quedaba.
         es_demo = self._corrida_demo
         demo_tope_alcanzado = False
         corte_en = None
+        stats = self.organizador.estadisticas
+        stats.setdefault("ya_organizados", 0)
+        tamanos_candidatos = self._tamanos_repetidos(archivos_planificados) if eliminar_duplicados else set()
+        # Al reanudar, los hashes ya vistos vienen del diario: cualquier archivo
+        # con ese hash también debe compararse, aunque su tamaño fuera único.
+        comparar_todo = bool(self.organizador.hashes_archivos)
 
         journal_path = Path(run_state["journal_path"])
+        journal_handle = None
+        journal_buffer = []
         try:
-            with journal_path.open("a", encoding="utf-8") as journal_handle:
-                journal_buffer = []
-                for index in range(start_index, total_archivos):
-                    if self._cancel_requested:
-                        self._vaciar_buffer_recuperacion(journal_handle, journal_buffer)
-                        self.process_recovery.mark_interrupted()
-                        self.after(0, self.log, "Proceso cancelado por el usuario. Puedes reanudarlo más tarde.", "advertencia")
-                        self.after(0, self._cambiar_estado_botones, "normal")
-                        self.after(0, lambda: self._cancel_button.state(["disabled"]))
-                        self.after(0, lambda: setattr(self, "_run_in_progress", False))
-                        self.after(0, self.actualizar_estado_licencia)
-                        return
-                    ruta_completa = Path(archivos_planificados[index])
-                    nombre_archivo = ruta_completa.name
-                    categoria = ""
-                    ruta_final = None
-                    hash_archivo = ""
-                    estado = "error"
+            journal_handle = journal_path.open("a", encoding="utf-8")
+            for index in range(start_index, total_archivos):
+                if self._cancel_requested:
+                    self._vaciar_buffer_recuperacion(journal_handle, journal_buffer, sincronizar=True)
+                    self.process_recovery.mark_interrupted()
+                    self._post_ui(self.log, "Proceso cancelado por el usuario. Puedes reanudarlo más tarde.", "advertencia")
+                    self._post_ui(self._terminar_corrida_sin_exito)
+                    return
+                ruta_completa = Path(archivos_planificados[index])
+                try:
+                    resultado = self._procesar_un_archivo(
+                        index,
+                        ruta_completa,
+                        journal_handle,
+                        journal_buffer,
+                        destino_base=destino_base,
+                        organizar_por_categoria=organizar_por_categoria,
+                        organizar_por_fecha=organizar_por_fecha,
+                        detectar_recibos=detectar_recibos,
+                        eliminar_duplicados=eliminar_duplicados,
+                        mover_archivos=mover_archivos,
+                        directorios_creados=directorios_creados,
+                        tamanos_candidatos=None if comparar_todo else tamanos_candidatos,
+                    )
+                except Exception as exc:  # B3: un archivo malo no detiene la corrida
+                    LOGGER.exception("Error inesperado con %s", ruta_completa)
+                    stats["errores"] += 1
+                    resultado = "error"
+                    self._registrar_evento_recuperacion(journal_buffer, index, "error", ruta_completa)
+                    self._post_ui(self.log, f"Error con {ruta_completa.name}: {exc}", "error")
+                if es_demo and resultado in {"moved", "copied"}:
+                    if self.license_manager.consume_demo("files", 1) <= 0:
+                        demo_tope_alcanzado = True
 
-                    if not ruta_completa.exists():
-                        self.organizador.estadisticas["errores"] += 1
-                        estado = "missing"
-                        self._registrar_evento_recuperacion(journal_buffer, index, estado, ruta_completa)
-                        self.after(0, self.log, f"El archivo ya no existe y se omitió: {ruta_completa}", "advertencia")
-                    else:
-                        extension = ruta_completa.suffix.lower()
-                        # "ok" = el archivo se puede organizar. (Antes esta variable seguía en
-                        # "error" cuando la opción de duplicados estaba apagada, y en ese caso
-                        # ningún archivo se organizaba.) Solo pasa a "error" si falla la lectura.
-                        estado = "ok"
-
-                        # Un archivo vacío (0 bytes) se detecta SIEMPRE, para avisarle al usuario,
-                        # pero NO se compara por hash: todos los archivos vacíos dan el mismo hash
-                        # y se marcarían como "duplicados" entre sí, lo cual no es útil. Se organiza
-                        # normalmente como cualquier otro archivo.
-                        try:
-                            es_vacio = ruta_completa.stat().st_size == 0
-                        except OSError:
-                            es_vacio = False
-                        if es_vacio:
-                            self.organizador.estadisticas["archivos_vacios"].append(str(ruta_completa))
-                            if len(self.organizador.estadisticas["archivos_vacios"]) <= 20:
-                                self.after(
-                                    0,
-                                    self.log,
-                                    f"Archivo vacío (0 bytes, no tiene contenido): {ruta_completa}",
-                                    "advertencia",
-                                )
-
-                        if eliminar_duplicados and not es_vacio:
-                            hash_resultado = self.organizador.calcular_hash_archivo(ruta_completa)
-                            if hash_resultado is None:
-                                self.organizador.estadisticas["errores"] += 1
-                                estado = "error"
-                                self._registrar_evento_recuperacion(journal_buffer, index, estado, ruta_completa)
-                                self.after(0, self.log, f"No se pudo leer {nombre_archivo}.", "error")
-                            else:
-                                hash_archivo = hash_resultado
-
-                        if estado != "error":
-                            if eliminar_duplicados and hash_archivo and hash_archivo in self.organizador.hashes_archivos:
-                                # Ya se vio antes un archivo con este mismo contenido (mismo
-                                # hash): en vez de organizarlo normalmente, se cuenta como
-                                # duplicado. Si se está "moviendo" (no copiando), el duplicado
-                                # se manda a una carpeta de cuarentena del día (recuperable),
-                                # en vez de borrarlo directamente. Si se está copiando, el
-                                # original se deja donde estaba y simplemente no se copia.
-                                self.organizador.estadisticas["duplicados"] += 1
-                                estado = "duplicate"
-                                if mover_archivos:
-                                    try:
-                                        duplicate_root = get_app_storage_dir() / "duplicate_quarantine" / dt.datetime.now().strftime("%Y-%m-%d")
-                                        ruta_final = quarantine_file(ruta_completa, duplicate_root)
-                                    except OSError as exc:
-                                        self.organizador.estadisticas["errores"] += 1
-                                        estado = "error"
-                                        self.after(0, self.log, f"No se pudo eliminar duplicado: {exc}", "error")
-                                self._registrar_evento_recuperacion(
-                                    journal_buffer, index, estado, ruta_completa, destino=ruta_final or "", file_hash=hash_archivo
-                                )
-                            elif estado != "error":
-                                categoria, ruta_destino = self.organizador.construir_ruta_destino(
-                                    destino_base,
-                                    ruta_completa,
-                                    organizar_por_categoria=organizar_por_categoria,
-                                    organizar_por_fecha=organizar_por_fecha,
-                                    detectar_recibos=detectar_recibos,
-                                )
-                                destino_cache = str(ruta_destino)
-                                if destino_cache not in directorios_creados:
-                                    ruta_destino.mkdir(parents=True, exist_ok=True)
-                                    directorios_creados.add(destino_cache)
-                                ruta_final = self.organizador.generar_nombre_unico(ruta_destino, nombre_archivo)
-
-                                try:
-                                    if mover_archivos:
-                                        shutil.move(str(ruta_completa), str(ruta_final))
-                                        estado = "moved"
-                                    else:
-                                        shutil.copy2(str(ruta_completa), str(ruta_final))
-                                        estado = "copied"
-                                    if hash_archivo:
-                                        self.organizador.hashes_archivos[hash_archivo] = str(ruta_final)
-                                    self.organizador.estadisticas["procesados"] += 1
-                                    self.organizador.estadisticas["categorias_usadas"].add(categoria)
-                                    self._registrar_evento_recuperacion(
-                                        journal_buffer,
-                                        index,
-                                        estado,
-                                        ruta_completa,
-                                        destino=ruta_final,
-                                        categoria=categoria,
-                                        file_hash=hash_archivo,
-                                    )
-                                    if es_demo:
-                                        # Solo los archivos organizados con éxito gastan la demo
-                                        # (duplicados y errores no llegan hasta aquí).
-                                        if self.license_manager.consume_demo("files", 1) <= 0:
-                                            demo_tope_alcanzado = True
-                                except OSError as exc:
-                                    self.organizador.estadisticas["errores"] += 1
-                                    estado = "error"
-                                    self._registrar_evento_recuperacion(journal_buffer, index, estado, ruta_completa)
-                                    self.after(0, self.log, f"Error con {nombre_archivo}: {exc}", "error")
-
-                    # Cada archivo actualiza el progreso, pero escribir a disco o tocar la
-                    # interfaz por CADA archivo sería lento con miles de ellos. Por eso el
-                    # diario, el resumen de recuperación, la barra de progreso y el log se
-                    # actualizan solo cada N archivos (_recovery_batch_size,
-                    # _progress_batch_size, _log_batch_size) o al llegar al último.
-                    revisados = index + 1
-                    if revisados % self._recovery_batch_size == 0 or revisados == total_archivos:
-                        self._vaciar_buffer_recuperacion(journal_handle, journal_buffer)
-                    self._persistir_resumen_parcial(revisados)
-                    if revisados % self._progress_batch_size == 0 or revisados == total_archivos:
-                        self.after(0, self._actualizar_progreso, revisados, self.organizador.estadisticas["procesados"])
-                    if revisados % self._log_batch_size == 0 or revisados == total_archivos:
-                        self.after(
-                            0,
-                            self.log,
-                            (
-                                f"Progreso: {revisados}/{total_archivos} revisados | "
-                                f"{self.organizador.estadisticas['procesados']} organizados | "
-                                f"{self.organizador.estadisticas['duplicados']} duplicados | "
-                                f"{self.organizador.estadisticas['errores']} errores."
-                            ),
-                            "info",
-                        )
-                    if demo_tope_alcanzado and revisados < total_archivos:
-                        # Corte limpio de la demo: el archivo actual ya quedó organizado y
-                        # anotado en el diario; los siguientes no se tocan.
-                        corte_en = revisados
-                        self.after(0, self._actualizar_progreso, total_archivos, self.organizador.estadisticas["procesados"])
-                        break
-                self._vaciar_buffer_recuperacion(journal_handle, journal_buffer)
+                revisados = index + 1
+                if revisados % self._recovery_batch_size == 0 or revisados == total_archivos:
+                    self._vaciar_buffer_recuperacion(journal_handle, journal_buffer, sincronizar=True)
+                self._persistir_resumen_parcial(revisados)
+                if revisados % self._progress_batch_size == 0 or revisados == total_archivos:
+                    self._post_ui(self._actualizar_progreso, revisados, stats["procesados"])
+                if revisados % self._log_batch_size == 0 or revisados == total_archivos:
+                    self._post_ui(
+                        self.log,
+                        (
+                            f"Progreso: {revisados}/{total_archivos} revisados | "
+                            f"{stats['procesados']} organizados | "
+                            f"{stats['duplicados']} duplicados | "
+                            f"{stats['errores']} errores."
+                        ),
+                        "info",
+                    )
+                if demo_tope_alcanzado and revisados < total_archivos:
+                    corte_en = revisados
+                    self._post_ui(self._actualizar_progreso, total_archivos, stats["procesados"])
+                    break
+            self._vaciar_buffer_recuperacion(journal_handle, journal_buffer, sincronizar=True)
 
             if corte_en is not None:
                 self._demo_corte_info = {"revisados": corte_en, "sin_tocar": total_archivos - corte_en}
 
-            # Solo se llega aquí si la corrida terminó completa (si se cancela, arriba se
-            # hace `return` antes), así que nunca se limpian carpetas a medias. Si la demo
-            # cortó la corrida, tampoco: quedan archivos sin organizar en el origen.
             if eliminar_carpetas_vacias and corte_en is None:
                 eliminadas = self._eliminar_carpetas_vacias(run_state["origen"])
-                self.organizador.estadisticas["carpetas_vacias_eliminadas"] = eliminadas
+                stats["carpetas_vacias_eliminadas"] = eliminadas
 
             self.process_recovery.update_state(
                 next_index=total_archivos,
-                procesados=self.organizador.estadisticas["procesados"],
-                duplicados=self.organizador.estadisticas["duplicados"],
-                errores=self.organizador.estadisticas["errores"],
-                categorias_usadas=sorted(self.organizador.estadisticas["categorias_usadas"]),
+                procesados=stats["procesados"],
+                duplicados=stats["duplicados"],
+                errores=stats["errores"],
+                categorias_usadas=sorted(stats["categorias_usadas"]),
             )
-            self.after(0, self._finalizar_proceso)
+            self._post_ui(self._finalizar_proceso)
         except Exception as exc:
+            LOGGER.exception("Error crítico en la organización")
             self.process_recovery.mark_interrupted()
-            self.after(0, self.log, f"Error crítico en el proceso: {exc}", "error")
-            self.after(0, self._cambiar_estado_botones, "normal")
-            self.after(0, lambda: setattr(self, "_run_in_progress", False))
-            self.after(0, self.actualizar_estado_licencia)
+            self._post_ui(self.log, f"Error crítico en el proceso: {exc}", "error")
+            self._post_ui(self._terminar_corrida_sin_exito)
+        finally:
+            if journal_handle is not None:
+                try:
+                    self._vaciar_buffer_recuperacion(journal_handle, journal_buffer, sincronizar=True)
+                except OSError:
+                    LOGGER.exception("No se pudo escribir el diario de recuperación")
+                journal_handle.close()
+
+    def _terminar_corrida_sin_exito(self):
+        """Deja la ventana lista de nuevo después de cancelar o de un error
+        crítico (se ejecuta en el hilo de la ventana)."""
+        self._cambiar_estado_botones("normal")
+        try:
+            self._cancel_button.state(["disabled"])
+        except (AttributeError, tk.TclError):
+            pass
+        self._run_in_progress = False
+        self.actualizar_estado_licencia()
+
+    def _procesar_un_archivo(
+        self,
+        index,
+        ruta_completa,
+        journal_handle,
+        journal_buffer,
+        *,
+        destino_base,
+        organizar_por_categoria,
+        organizar_por_fecha,
+        detectar_recibos,
+        eliminar_duplicados,
+        mover_archivos,
+        directorios_creados,
+        tamanos_candidatos,
+    ):
+        """Organiza UN archivo y devuelve su resultado: "moved", "copied",
+        "duplicate", "already", "missing" o "error". Las excepciones
+        inesperadas las captura quien llama (`_ejecutar_organizacion`)."""
+        stats = self.organizador.estadisticas
+        nombre_archivo = ruta_completa.name
+        try:
+            info = ruta_completa.stat()
+        except FileNotFoundError:
+            stats["errores"] += 1
+            self._registrar_evento_recuperacion(journal_buffer, index, "missing", ruta_completa)
+            self._post_ui(self.log, f"El archivo ya no existe y se omitió: {ruta_completa}", "advertencia")
+            return "missing"
+
+        es_vacio = info.st_size == 0
+        if es_vacio:
+            stats["archivos_vacios"].append(str(ruta_completa))
+            if len(stats["archivos_vacios"]) <= 20:
+                self._post_ui(self.log, f"Archivo vacío (0 bytes, no tiene contenido): {ruta_completa}", "advertencia")
+
+        hash_archivo = ""
+        debe_comparar = eliminar_duplicados and not es_vacio and (
+            tamanos_candidatos is None or info.st_size in tamanos_candidatos
+        )
+        if debe_comparar:
+            hash_archivo = self.organizador.calcular_hash_archivo(ruta_completa)
+            if hash_archivo is None:
+                stats["errores"] += 1
+                self._registrar_evento_recuperacion(journal_buffer, index, "error", ruta_completa)
+                self._post_ui(self.log, f"No se pudo leer {nombre_archivo}.", "error")
+                return "error"
+            if hash_archivo in self.organizador.hashes_archivos:
+                stats["duplicados"] += 1
+                ruta_final = ""
+                if mover_archivos:
+                    duplicate_root = get_app_storage_dir() / "duplicate_quarantine" / dt.datetime.now().strftime("%Y-%m-%d")
+                    self._registrar_evento_recuperacion(
+                        journal_buffer, index, "pending", ruta_completa, destino="", file_hash=hash_archivo
+                    )
+                    self._vaciar_buffer_recuperacion(journal_handle, journal_buffer)
+                    try:
+                        ruta_final = quarantine_file(ruta_completa, duplicate_root)
+                    except OSError as exc:
+                        stats["errores"] += 1
+                        self._registrar_evento_recuperacion(journal_buffer, index, "error", ruta_completa)
+                        self._post_ui(self.log, f"No se pudo apartar el duplicado {nombre_archivo}: {exc}", "error")
+                        return "error"
+                self._registrar_evento_recuperacion(
+                    journal_buffer, index, "duplicate", ruta_completa, destino=ruta_final, file_hash=hash_archivo
+                )
+                return "duplicate"
+
+        categoria, ruta_destino = self.organizador.construir_ruta_destino(
+            destino_base,
+            ruta_completa,
+            organizar_por_categoria=organizar_por_categoria,
+            organizar_por_fecha=organizar_por_fecha,
+            detectar_recibos=detectar_recibos,
+        )
+        if canonical(ruta_destino) == canonical(ruta_completa.parent):
+            # B2: el archivo ya está donde le corresponde (por ejemplo, al volver
+            # a organizar una carpeta ya ordenada). Moverlo "a sí mismo" lo
+            # renombraría con una marca de tiempo; se deja intacto.
+            stats["ya_organizados"] = stats.get("ya_organizados", 0) + 1
+            if hash_archivo:
+                self.organizador.hashes_archivos.setdefault(hash_archivo, str(ruta_completa))
+            self._registrar_evento_recuperacion(
+                journal_buffer, index, "already", ruta_completa, destino=ruta_completa, categoria=categoria, file_hash=hash_archivo
+            )
+            return "already"
+
+        destino_cache = str(ruta_destino)
+        if destino_cache not in directorios_creados:
+            ruta_destino.mkdir(parents=True, exist_ok=True)
+            directorios_creados.add(destino_cache)
+        ruta_final = self.organizador.generar_nombre_unico(ruta_destino, nombre_archivo)
+
+        # B9: primero se anota la intención y se escribe a disco; si la app o
+        # el equipo se apagan durante el movimiento, el diario lo sabe.
+        self._registrar_evento_recuperacion(
+            journal_buffer, index, "pending", ruta_completa, destino=ruta_final, categoria=categoria, file_hash=hash_archivo
+        )
+        self._vaciar_buffer_recuperacion(journal_handle, journal_buffer)
+        try:
+            if mover_archivos:
+                shutil.move(str(ruta_completa), str(ruta_final))
+                estado = "moved"
+                extra = {}
+            else:
+                shutil.copy2(str(ruta_completa), str(ruta_final))
+                estado = "copied"
+                copia = Path(ruta_final).stat()
+                # B15: con el tamaño y la fecha de la copia, "Deshacer" sabe si el
+                # usuario la modificó después y en ese caso no la borra.
+                extra = {"size": copia.st_size, "mtime_ns": copia.st_mtime_ns}
+        except OSError as exc:
+            stats["errores"] += 1
+            self._registrar_evento_recuperacion(journal_buffer, index, "error", ruta_completa)
+            self._post_ui(self.log, f"Error con {nombre_archivo}: {exc}", "error")
+            return "error"
+
+        if hash_archivo:
+            self.organizador.hashes_archivos[hash_archivo] = str(ruta_final)
+        stats["procesados"] += 1
+        stats["categorias_usadas"].add(categoria)
+        self._registrar_evento_recuperacion(
+            journal_buffer,
+            index,
+            estado,
+            ruta_completa,
+            destino=ruta_final,
+            categoria=categoria,
+            file_hash=hash_archivo,
+            **extra,
+        )
+        return estado
 
     def _eliminar_carpetas_vacias(self, origen):
         """Borra las carpetas que quedaron completamente vacías dentro de
@@ -6335,9 +5390,9 @@ class ModernOrganizadorGUI(tk.Tk):
             borrados, liberados = purge_quarantine(raiz)
         except Exception as exc:  # noqa: BLE001 - cualquier fallo se le muestra al usuario
             LOGGER.exception("No se pudo vaciar la cuarentena")
-            self.after(0, self._finalizar_vaciado_cuarentena, 0, 0, str(exc))
+            self._post_ui(self._finalizar_vaciado_cuarentena, 0, 0, str(exc))
             return
-        self.after(0, self._finalizar_vaciado_cuarentena, borrados, liberados, "")
+        self._post_ui(self._finalizar_vaciado_cuarentena, borrados, liberados, "")
 
     def _finalizar_vaciado_cuarentena(self, borrados, liberados, error):
         """Vuelve a habilitar los botones y muestra el resultado del vaciado."""
@@ -6403,7 +5458,7 @@ class ModernOrganizadorGUI(tk.Tk):
         corrida_demo = self._corrida_demo
         corte_demo = self._demo_corte_info
         if stats["total_archivos"] > 0 and not corrida_demo:
-            self._registrar_uso_mensual("organizacion de archivos")
+            self._registrar_uso_mensual("organización de archivos")
         self.estadisticas["procesados"].set(str(stats["procesados"]))
         self.estadisticas["duplicados"].set(str(stats["duplicados"]))
         self.estadisticas["categorias"].set(str(len(stats["categorias_usadas"])))
@@ -6414,6 +5469,8 @@ class ModernOrganizadorGUI(tk.Tk):
         self.log(f"Archivos procesados: {stats['procesados']}")
         self.log(f"Duplicados detectados: {stats['duplicados']}")
         self.log(f"Errores: {stats['errores']}")
+        if stats.get("ya_organizados"):
+            self.log(f"Ya estaban en su carpeta (no se tocaron): {stats['ya_organizados']}")
         archivos_vacios = stats.get("archivos_vacios") or []
         if archivos_vacios:
             self.log(
@@ -6494,23 +5551,14 @@ class ModernOrganizadorGUI(tk.Tk):
             )
 
     def deshacer_ultima_organizacion(self):
-        """Revierte los archivos movidos/copiados en la última organización completada.
+        """Revierte la última organización completada.
         Disponible con las licencias Pro y Premium, y siempre para una organización
         hecha con la demo (aunque la demo ya haya terminado). No consume un uso mensual.
 
-        Recorre el diario guardado de la última corrida y, según cómo
-        quedó cada archivo: los que se MOVIERON se regresan a su carpeta
-        de origen; los que se COPIARON simplemente se borran del destino
-        (el original nunca se tocó); los que fueron a cuarentena por
-        duplicados se regresan a su origen. Antes de tocar cualquier
-        archivo se valida que su ruta esté dentro del destino de esa
-        corrida (o de la cuarentena), para no borrar/mover nada fuera de
-        lo que la propia app organizó.
-        """
+        El trabajo real lo hace `_deshacer_corrida` (también usado por el
+        historial de organizaciones)."""
         plan_code = self._plan_code_activo()
         features = self._plan_features(plan_code)
-        # Una organización hecha con la demo SIEMPRE se puede deshacer, aunque la demo
-        # ya haya terminado y no haya licencia.
         if not features.get("undo_organization", False) and not self._ultima_corrida_es_demo():
             DialogosTema.showinfo(
                 "Función no disponible",
@@ -6525,102 +5573,494 @@ class ModernOrganizadorGUI(tk.Tk):
         if resumen.get("deshecho"):
             DialogosTema.showinfo("Ya deshecho", "La última organización ya fue deshecha anteriormente.")
             return
-
         entries = self.process_recovery.get_last_run_journal_entries()
-        if not entries:
-            DialogosTema.showinfo("Nada que deshacer", "No se encontró información de la última organización.")
-            return
+        self._deshacer_corrida(resumen, entries)
 
+    def _deshacer_corrida(self, resumen, entries):
+        """Pide confirmación y revierte una organización en un hilo aparte
+        (con miles de archivos, la ventana no se congela).
+
+        - Movidos: vuelven a su carpeta de origen.
+        - Copias: se borran, salvo las que el usuario modificó después.
+        - Duplicados en cuarentena: vuelven a su origen.
+        La organización se marca como deshecha solo si no hubo errores; si los
+        hubo, se puede volver a intentar sin riesgo (lo ya devuelto se
+        reconoce y no se cuenta como error)."""
+        if not entries:
+            DialogosTema.showinfo("Nada que deshacer", "No se encontró información de esa organización.")
+            return
         confirmar = DialogosTema.askyesno(
-            "Deshacer última organización",
+            "Deshacer organización",
             "Esto va a devolver los archivos movidos a su carpeta de origen, restaurar los "
             "duplicados que están en la cuarentena de la app y eliminar las copias creadas por "
-            "la última organización.\n\n"
-            "Los duplicados solo se pueden restaurar si siguen en la cuarentena; si ya los "
-            "borraste de allí manualmente, no se podrán recuperar.\n\n"
+            "esa organización (las copias que hayas modificado después se conservan).\n\n"
+            "Los duplicados solo se pueden restaurar si siguen en la cuarentena.\n\n"
             "Las carpetas vacías que se hayan eliminado no se vuelven a crear (solo se recrean "
             "las necesarias para devolver archivos).\n\n"
             "¿Quieres continuar?",
         )
         if not confirmar:
             return
+        destino_raiz = str(resumen.get("destino", "")).strip() or None
+        mover = bool(resumen.get("mover_en_vez_de_copiar", True))
+        run_id = str(resumen.get("run_id", ""))
+        self._cambiar_estado_botones("disabled")
+        self.log("Deshaciendo la organización… esto puede tardar con muchas carpetas.", "info")
 
-        restaurados = 0
-        eliminados_copia = 0
-        omitidos_duplicados = 0
-        errores = 0
-        destino_raiz_texto = str(resumen.get("destino", "")).strip()
-        destino_raiz = Path(destino_raiz_texto) if destino_raiz_texto else None
+        def trabajo():
+            return undo_entries(
+                entries,
+                destination_root=destino_raiz,
+                quarantine_root=get_app_storage_dir() / "duplicate_quarantine",
+                move_mode=mover,
+                unique_name=self.organizador.generar_nombre_unico,
+                log=lambda mensaje, tipo: self._post_ui(self.log, mensaje, tipo),
+            )
 
-        for entry in entries:
-            status = entry.get("status", "")
-            origen = entry.get("origen", "")
-            destino = entry.get("destino", "")
+        self._en_segundo_plano(
+            trabajo,
+            lambda resultado: self._finalizar_deshacer(run_id, resultado),
+            self._fallo_deshacer,
+        )
 
-            try:
-                duplicate_root = get_app_storage_dir() / "duplicate_quarantine"
-                allowed_destination = (destino_raiz is not None and is_within(destino, destino_raiz)) or (
-                    status == "duplicate" and is_within(destino, duplicate_root)
-                )
-                if not destino or not allowed_destination:
-                    errores += 1
-                    self.log(f"Se rechazó una ruta de recuperación no segura: {destino}", "error")
-                    continue
-                if status == "moved" and destino and origen:
-                    destino_path = Path(destino)
-                    origen_path = Path(origen)
-                    if not destino_path.exists():
-                        errores += 1
-                        self.log(f"No se pudo deshacer, ya no existe: {destino_path}", "advertencia")
-                        continue
-                    origen_path.parent.mkdir(parents=True, exist_ok=True)
-                    destino_final = self.organizador.generar_nombre_unico(origen_path.parent, origen_path.name)
-                    shutil.move(str(destino_path), str(destino_final))
-                    restaurados += 1
+    def _fallo_deshacer(self, exc):
+        """Error inesperado al deshacer (se ejecuta en el hilo de la ventana)."""
+        self._cambiar_estado_botones("normal")
+        self.log(f"No se pudo deshacer la organización: {exc}", "error")
+        DialogosTema.showerror("Deshacer", f"No se pudo deshacer la organización:\n{exc}\n\nPuedes intentarlo de nuevo.")
+        self.actualizar_estado_licencia()
 
-                elif status == "copied" and destino:
-                    destino_path = Path(destino)
-                    if destino_path.exists():
-                        os.remove(destino_path)
-                        eliminados_copia += 1
-
-                elif status == "duplicate":
-                    duplicate_path = Path(destino)
-                    origen_path = Path(origen)
-                    if duplicate_path.exists() and origen:
-                        origen_path.parent.mkdir(parents=True, exist_ok=True)
-                        destino_final = self.organizador.generar_nombre_unico(origen_path.parent, origen_path.name)
-                        shutil.move(str(duplicate_path), str(destino_final))
-                        restaurados += 1
-                    else:
-                        omitidos_duplicados += 1
-
-            except OSError as exc:
-                errores += 1
-                self.log(f"Error al deshacer {origen or destino}: {exc}", "error")
-
-        self.process_recovery.mark_last_run_undone()
-
+    def _finalizar_deshacer(self, run_id, resultado):
+        """Muestra el resultado de deshacer y, si no hubo errores, marca la
+        organización como deshecha (se ejecuta en el hilo de la ventana)."""
+        self._cambiar_estado_botones("normal")
+        errores = resultado["errores"]
+        if errores == 0 and run_id:
+            self.process_recovery.mark_history_undone(run_id)
+        elif errores == 0:
+            self.process_recovery.mark_last_run_undone()
         self.log("=" * 50, "subtitulo")
-        self.log("Deshacer última organización completado", "subtitulo")
-        self.log(f"Archivos restaurados a su origen: {restaurados}")
-        self.log(f"Copias eliminadas: {eliminados_copia}")
-        if omitidos_duplicados:
-            self.log(f"Duplicados que no se pudieron recuperar: {omitidos_duplicados}", "advertencia")
+        self.log("Deshacer organización completado", "subtitulo")
+        self.log(f"Archivos restaurados a su origen: {resultado['restaurados']}")
+        self.log(f"Copias eliminadas: {resultado['copias_eliminadas']}")
+        if resultado["copias_editadas"]:
+            self.log(f"Copias modificadas que se conservaron: {resultado['copias_editadas']}", "advertencia")
+        if resultado["duplicados_perdidos"]:
+            self.log(f"Duplicados que no se pudieron recuperar: {resultado['duplicados_perdidos']}", "advertencia")
         if errores:
             self.log(f"Errores durante el proceso: {errores}", "advertencia")
 
         mensaje = (
-            f"Archivos restaurados: {restaurados}\n"
-            f"Copias eliminadas: {eliminados_copia}\n"
+            f"Archivos restaurados: {resultado['restaurados']}\n"
+            f"Copias eliminadas: {resultado['copias_eliminadas']}\n"
         )
-        if omitidos_duplicados:
-            mensaje += f"\nNo se pudieron recuperar {omitidos_duplicados} duplicado(s) porque ya no estaban en la cuarentena."
+        if resultado["copias_editadas"]:
+            mensaje += f"\nSe conservaron {resultado['copias_editadas']} copia(s) que modificaste después de organizar."
+        if resultado["duplicados_perdidos"]:
+            mensaje += (
+                f"\nNo se pudieron recuperar {resultado['duplicados_perdidos']} duplicado(s) "
+                "porque ya no estaban en la cuarentena."
+            )
         if errores:
-            mensaje += f"\n{errores} archivo(s) tuvieron un error al deshacer."
-
+            mensaje += (
+                f"\n{errores} archivo(s) tuvieron un error. La organización sigue disponible para "
+                "deshacer: corrige el problema (por ejemplo, cierra el archivo abierto) e inténtalo de nuevo."
+            )
         DialogosTema.showinfo("Deshacer completado", mensaje)
         self.actualizar_estado_licencia()
+
+    # --- Vista previa ------------------------------------------------------------
+    VISTA_PREVIA_MAX = 300
+
+    def vista_previa(self):
+        """Muestra a dónde iría cada archivo SIN mover ni copiar nada.
+
+        Usa las mismas reglas que la organización real (incluidas las reglas
+        propias) sobre los primeros `VISTA_PREVIA_MAX` archivos. No hace OCR de
+        recibos, para que sea inmediata."""
+        origen = self.directorio_origen.get()
+        destino = self.directorio_destino.get() or origen
+        if not origen or not os.path.isdir(origen):
+            DialogosTema.showwarning("Vista previa", "Primero elige la carpeta de origen.")
+            return
+        try:
+            origen_path, destino_path = validate_source_destination(origen, destino, app_storage=get_app_storage_dir())
+        except PathSafetyError as exc:
+            DialogosTema.showerror("Rutas no seguras", str(exc))
+            return
+        if self.__dict__.get("_escaneo_en_curso"):
+            return
+        opciones = {
+            "organizar_todos": self.organizar_todos.get(),
+            "extension": self.tipo_archivo_seleccionado.get().lower(),
+            "por_categoria": self.organizar_por_categoria.get(),
+            "por_fecha": self.organizar_por_fecha.get(),
+        }
+        reglas = list(self._reglas)
+        self._escaneo_en_curso = True
+        self.log("Preparando la vista previa...", "info")
+
+        def trabajo():
+            archivos = self._construir_lista_archivos_elegibles(
+                str(origen_path), opciones["extension"], organizar_todos=opciones["organizar_todos"]
+            )
+            motor = ModernOrganizadorArchivos()
+            motor.configurar_reglas(reglas)
+            filas = []
+            for ruta in archivos[: self.VISTA_PREVIA_MAX]:
+                ruta = Path(ruta)
+                _, carpeta = motor.construir_ruta_destino(
+                    destino_path, ruta, organizar_por_categoria=opciones["por_categoria"],
+                    organizar_por_fecha=opciones["por_fecha"], detectar_recibos=False,
+                )
+                relativa = carpeta.relative_to(destino_path) if is_within(carpeta, destino_path) else carpeta
+                filas.append((str(ruta.relative_to(origen_path)), str(relativa) if str(relativa) != "." else "(carpeta de destino)"))
+            return len(archivos), filas
+
+        def listo(resultado):
+            self._escaneo_en_curso = False
+            self._mostrar_vista_previa(destino_path, *resultado)
+
+        def fallo(exc):
+            self._escaneo_en_curso = False
+            self._fallo_escaneo(exc)
+
+        self._en_segundo_plano(trabajo, listo, fallo)
+
+    def _mostrar_vista_previa(self, destino, total, filas):
+        paleta = self._paleta()
+        ventana = tk.Toplevel(self)
+        ventana.title("Vista previa de la organización")
+        ventana.transient(self)
+        ventana.configure(bg=paleta["bg_app"])
+        aplicar_barra_titulo(ventana, paleta is TEMA_OSCURO)
+        ventana.geometry(f"820x520+{self.winfo_rootx() + 80}+{self.winfo_rooty() + 60}")
+        marco = ttk.Frame(ventana, padding=14)
+        marco.pack(fill=tk.BOTH, expand=True)
+        carpetas = len({destino_rel for _, destino_rel in filas})
+        detalle = f" (se muestran los primeros {len(filas)})" if total > len(filas) else ""
+        ttk.Label(
+            marco,
+            text=f"{total} archivo(s) irían a {carpetas} carpeta(s) dentro de {destino}{detalle}. Nada se ha movido.",
+            wraplength=780,
+            font=(FONT_UI, _fs(10), "bold"),
+        ).pack(anchor=tk.W)
+        ttk.Label(
+            marco,
+            text="La vista previa no usa la detección de recibos por OCR; con esa opción activa, algunas imágenes podrían ir a «Recibos».",
+            style="Muted.TLabel",
+            wraplength=780,
+        ).pack(anchor=tk.W, pady=(2, 8))
+        tabla_frame = ttk.Frame(marco)
+        tabla_frame.pack(fill=tk.BOTH, expand=True)
+        tabla = ttk.Treeview(tabla_frame, columns=("archivo", "destino"), show="headings")
+        tabla.heading("archivo", text="Archivo")
+        tabla.heading("destino", text="Irá a")
+        tabla.column("archivo", width=420)
+        tabla.column("destino", width=340)
+        for archivo, destino_rel in filas:
+            tabla.insert("", tk.END, values=(archivo, destino_rel))
+        barra = ttk.Scrollbar(tabla_frame, orient="vertical", command=tabla.yview)
+        tabla.configure(yscrollcommand=barra.set)
+        tabla.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        barra.pack(side=tk.RIGHT, fill=tk.Y)
+        TooltipCelda(tabla, self._paleta)
+        ttk.Button(marco, text="Cerrar", command=ventana.destroy, style="Secondary.TButton").pack(anchor=tk.E, pady=(10, 0))
+        self.log(f"Vista previa lista: {total} archivo(s), {carpetas} carpeta(s).", "info")
+        self._ventana_vista_previa = ventana
+
+    # --- Historial de organizaciones -------------------------------------------------
+    def mostrar_historial(self):
+        """Lista las últimas organizaciones y permite deshacer cualquiera que
+        no se haya deshecho todavía (con las mismas reglas que «Deshacer»)."""
+        features = self._plan_features(self._plan_code_activo())
+        historial = self.process_recovery.list_history()
+        if not historial:
+            DialogosTema.showinfo("Historial", "Todavía no hay organizaciones guardadas en el historial.")
+            return
+        paleta = self._paleta()
+        ventana = tk.Toplevel(self)
+        ventana.title("Historial de organizaciones")
+        ventana.transient(self)
+        ventana.configure(bg=paleta["bg_app"])
+        aplicar_barra_titulo(ventana, paleta is TEMA_OSCURO)
+        ventana.geometry(f"860x360+{self.winfo_rootx() + 80}+{self.winfo_rooty() + 80}")
+        marco = ttk.Frame(ventana, padding=14)
+        marco.pack(fill=tk.BOTH, expand=True)
+        tabla = ttk.Treeview(marco, columns=("fecha", "modo", "origen", "destino", "estado"), show="headings", height=8)
+        for columna, titulo, ancho in (
+            ("fecha", "Fecha (UTC)", 140), ("modo", "Modo", 70), ("origen", "Origen", 250),
+            ("destino", "Destino", 250), ("estado", "Estado", 90),
+        ):
+            tabla.heading(columna, text=titulo)
+            tabla.column(columna, width=ancho)
+        for indice, resumen in enumerate(historial):
+            tabla.insert(
+                "", tk.END, iid=str(indice),
+                values=(
+                    str(resumen.get("completed_at", ""))[:16].replace("T", " "),
+                    "Mover" if resumen.get("mover_en_vez_de_copiar") else "Copiar",
+                    resumen.get("origen", ""), resumen.get("destino", ""),
+                    "Deshecha" if resumen.get("deshecho") else "Activa",
+                ),
+            )
+        tabla.pack(fill=tk.BOTH, expand=True)
+        TooltipCelda(tabla, self._paleta)
+
+        def deshacer():
+            seleccion = tabla.selection()
+            if not seleccion:
+                DialogosTema.showinfo("Historial", "Selecciona una organización de la lista.")
+                return
+            resumen = historial[int(seleccion[0])]
+            if resumen.get("deshecho"):
+                DialogosTema.showinfo("Historial", "Esa organización ya fue deshecha.")
+                return
+            if not features.get("undo_organization", False) and not resumen.get("demo"):
+                DialogosTema.showinfo(
+                    "Función no disponible",
+                    "Deshacer una organización solo está disponible con las licencias Pro y Premium.",
+                )
+                return
+            ventana.destroy()
+            self._deshacer_corrida(resumen, self.process_recovery.get_history_entries(resumen["run_id"]))
+
+        botones = ttk.Frame(marco)
+        botones.pack(fill=tk.X, pady=(10, 0))
+        ttk.Button(botones, text="Cerrar", command=ventana.destroy, style="Secondary.TButton").pack(side=tk.RIGHT)
+        ttk.Button(botones, text="Deshacer la seleccionada", command=deshacer, style="Accent.TButton").pack(
+            side=tk.RIGHT, padx=(0, 8)
+        )
+
+    # --- Reglas propias ------------------------------------------------------------------
+    def _archivo_reglas(self):
+        return get_app_storage_dir() / "reglas.json"
+
+    def _cargar_reglas(self):
+        """Lee las reglas guardadas y las aplica al motor de organización."""
+        try:
+            datos = json.loads(self._archivo_reglas().read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            datos = []
+        self._reglas = [r for r in datos if isinstance(r, dict)] if isinstance(datos, list) else []
+        self.organizador.configurar_reglas(self._reglas)
+
+    def _guardar_reglas(self, reglas):
+        self._reglas = reglas
+        atomic_write_bytes(self._archivo_reglas(), json.dumps(reglas, ensure_ascii=False, indent=2).encode("utf-8"))
+        self.organizador.configurar_reglas(reglas)
+
+    def editar_reglas(self):
+        """Ventana para crear reglas propias: «si el nombre contiene X, va a la
+        carpeta Y». Tienen prioridad sobre la categoría automática."""
+        paleta = self._paleta()
+        ventana = tk.Toplevel(self)
+        ventana.title("Reglas propias")
+        ventana.transient(self)
+        ventana.configure(bg=paleta["bg_app"])
+        aplicar_barra_titulo(ventana, paleta is TEMA_OSCURO)
+        ventana.geometry(f"620x420+{self.winfo_rootx() + 120}+{self.winfo_rooty() + 80}")
+        marco = ttk.Frame(ventana, padding=14)
+        marco.pack(fill=tk.BOTH, expand=True)
+        ttk.Label(
+            marco,
+            text="Si el nombre de un archivo contiene el texto, irá a la carpeta indicada en vez de a su categoría. "
+            "Se revisan en orden; no importan las mayúsculas ni las tildes.",
+            wraplength=580,
+        ).pack(anchor=tk.W, pady=(0, 8))
+        tabla = ttk.Treeview(marco, columns=("contiene", "carpeta"), show="headings", height=8)
+        tabla.heading("contiene", text="Si el nombre contiene")
+        tabla.heading("carpeta", text="Va a la carpeta")
+        tabla.pack(fill=tk.BOTH, expand=True)
+        reglas = [dict(r) for r in self._reglas]
+
+        def refrescar():
+            tabla.delete(*tabla.get_children())
+            for indice, regla in enumerate(reglas):
+                tabla.insert("", tk.END, iid=str(indice), values=(regla.get("contiene", ""), regla.get("carpeta", "")))
+
+        formulario = ttk.Frame(marco)
+        formulario.pack(fill=tk.X, pady=(8, 0))
+        texto_var, carpeta_var = tk.StringVar(), tk.StringVar()
+        ttk.Label(formulario, text="Texto").grid(row=0, column=0, sticky=tk.W)
+        ttk.Entry(formulario, textvariable=texto_var, width=24).grid(row=0, column=1, padx=(4, 12))
+        ttk.Label(formulario, text="Carpeta").grid(row=0, column=2, sticky=tk.W)
+        ttk.Entry(formulario, textvariable=carpeta_var, width=24).grid(row=0, column=3, padx=(4, 0))
+
+        def agregar():
+            texto = texto_var.get().strip()
+            carpeta = ModernOrganizadorArchivos.nombre_carpeta_seguro(carpeta_var.get())
+            if len(texto) < 2 or not carpeta:
+                DialogosTema.showwarning(
+                    "Regla no válida",
+                    "Escribe un texto de al menos 2 letras y un nombre de carpeta sin / \\ : * ? \" < > |.",
+                    parent=ventana,
+                )
+                return
+            if len(reglas) >= ModernOrganizadorArchivos.MAX_REGLAS:
+                DialogosTema.showwarning("Reglas propias", "Llegaste al máximo de reglas.", parent=ventana)
+                return
+            reglas.append({"contiene": texto, "carpeta": carpeta})
+            texto_var.set("")
+            carpeta_var.set("")
+            refrescar()
+
+        def quitar():
+            for iid in sorted((int(i) for i in tabla.selection()), reverse=True):
+                del reglas[iid]
+            refrescar()
+
+        def guardar():
+            try:
+                self._guardar_reglas(reglas)
+            except OSError as exc:
+                DialogosTema.showerror("Reglas propias", f"No se pudieron guardar las reglas:\n{exc}", parent=ventana)
+                return
+            self.log(f"Reglas propias guardadas: {len(reglas)}.", "exito")
+            ventana.destroy()
+
+        botones = ttk.Frame(marco)
+        botones.pack(fill=tk.X, pady=(10, 0))
+        ttk.Button(botones, text="Agregar", command=agregar, style="Secondary.TButton").pack(side=tk.LEFT)
+        ttk.Button(botones, text="Quitar seleccionadas", command=quitar, style="Secondary.TButton").pack(side=tk.LEFT, padx=8)
+        ttk.Button(botones, text="Cancelar", command=ventana.destroy, style="Secondary.TButton").pack(side=tk.RIGHT)
+        ttk.Button(botones, text="Guardar", command=guardar, style="Accent.TButton").pack(side=tk.RIGHT, padx=(0, 8))
+        refrescar()
+        self._ventana_reglas = ventana
+
+    # --- Vigilar una carpeta (Premium) -------------------------------------------------------
+    INTERVALO_VIGILANCIA_MS = 60_000
+    # Un archivo recién descargado puede estar incompleto: se espera a que lleve
+    # este tiempo sin cambiar, y se ignoran las descargas en curso.
+    SEGUNDOS_ESTABLE = 120
+    EXTENSIONES_EN_DESCARGA = (".crdownload", ".part", ".partial", ".download", ".tmp", ".opdownload")
+
+    def alternar_vigilancia(self):
+        """Enciende o apaga la organización automática de la carpeta de origen
+        (por ejemplo Descargas) cada minuto. Solo con usos ilimitados (Premium)."""
+        if self.__dict__.get("_vigilancia_activa"):
+            self._vigilancia_activa = False
+            self._boton_vigilancia.configure(text="Vigilar carpeta: no")
+            self.log("Vigilancia de carpeta desactivada.", "info")
+            return
+        features = self._plan_features(self._plan_code_activo())
+        if not features.get("watch_folder") or not self.license_manager.is_feature_unlocked():
+            DialogosTema.showinfo(
+                "Función Premium",
+                "Organizar una carpeta automáticamente está disponible con la licencia Premium, "
+                "que no tiene límite de usos.",
+            )
+            return
+        origen, destino = self.directorio_origen.get(), self.directorio_destino.get()
+        try:
+            validate_source_destination(origen, destino, app_storage=get_app_storage_dir())
+        except PathSafetyError as exc:
+            DialogosTema.showerror("Rutas no seguras", str(exc))
+            return
+        modo = "MOVERÁ" if self.mover_en_vez_de_copiar.get() else "COPIARÁ"
+        if not DialogosTema.askyesno(
+            "Vigilar carpeta",
+            f"Cada minuto, la app {modo} a «{destino}» los archivos nuevos de «{origen}» con las opciones actuales, "
+            "sin pedir confirmación. Espera 2 minutos a que cada archivo termine de descargarse.\n\n"
+            "Cada organización queda en el historial y se puede deshacer. ¿Activar?",
+        ):
+            return
+        self._vigilancia_activa = True
+        self._boton_vigilancia.configure(text="Vigilar carpeta: sí")
+        self.log(f"Vigilando {origen}. Los archivos nuevos se organizarán solos.", "exito")
+        self.after(1000, self._vigilancia_tick)
+
+    def _archivos_listos_para_vigilancia(self, origen, extension, organizar_todos):
+        """Archivos del origen que ya terminaron de llegar (corre en un hilo)."""
+        limite = time.time() - self.SEGUNDOS_ESTABLE
+        listos = []
+        for ruta in self._iterar_archivos_elegibles(origen, extension, organizar_todos):
+            if ruta.lower().endswith(self.EXTENSIONES_EN_DESCARGA):
+                continue
+            try:
+                if os.stat(ruta).st_mtime <= limite:
+                    listos.append(ruta)
+            except OSError:
+                continue
+        return listos
+
+    def _vigilancia_tick(self):
+        """Revisa la carpeta vigilada y, si hay archivos listos y la app está
+        libre, los organiza sin preguntar. Se reprograma cada minuto."""
+        if not self.__dict__.get("_vigilancia_activa"):
+            return
+        self.after(self.INTERVALO_VIGILANCIA_MS, self._vigilancia_tick)
+        if self.__dict__.get("_run_in_progress") or self.__dict__.get("_escaneo_en_curso"):
+            return
+        features = self._plan_features(self._plan_code_activo())
+        if not features.get("watch_folder") or not self.license_manager.is_feature_unlocked():
+            self._vigilancia_activa = False
+            self._boton_vigilancia.configure(text="Vigilar carpeta: no")
+            self.log("La vigilancia de carpeta se detuvo: requiere una licencia Premium activa.", "advertencia")
+            return
+        origen, destino = self.directorio_origen.get(), self.directorio_destino.get()
+        try:
+            origen_path, destino_path = validate_source_destination(origen, destino, app_storage=get_app_storage_dir())
+        except PathSafetyError as exc:
+            self._vigilancia_activa = False
+            self._boton_vigilancia.configure(text="Vigilar carpeta: no")
+            self.log(f"La vigilancia se detuvo: {exc}", "error")
+            return
+        extension = self.tipo_archivo_seleccionado.get().lower()
+        organizar_todos = self.organizar_todos.get()
+        self._escaneo_en_curso = True
+
+        def listo(archivos):
+            self._escaneo_en_curso = False
+            if archivos and self.__dict__.get("_vigilancia_activa") and not self.__dict__.get("_run_in_progress"):
+                self.log(f"Vigilancia: {len(archivos)} archivo(s) nuevo(s); organizando.", "info")
+                self._lanzar_organizacion(str(origen_path), str(destino_path), archivos, es_demo=False)
+
+        def fallo(exc):
+            self._escaneo_en_curso = False
+            self.log(f"Vigilancia: no se pudo revisar la carpeta ({exc}).", "advertencia")
+
+        self._en_segundo_plano(
+            lambda: self._archivos_listos_para_vigilancia(str(origen_path), extension, organizar_todos), listo, fallo
+        )
+
+    # --- Aviso de versión nueva ---------------------------------------------------------------
+    @staticmethod
+    def _version_tupla(texto):
+        numeros = re.findall(r"\d+", str(texto or ""))[:3]
+        return tuple(int(n) for n in numeros) + (0,) * (3 - len(numeros))
+
+    def _buscar_actualizacion(self, forzar=False):
+        """Una vez al día, consulta en segundo plano la lista pública de
+        versiones en GitHub y, si hay una más nueva, lo avisa en el registro.
+        Gratis y sin cuenta; se puede apagar con FILESYNC_PRO_UPDATE_CHECK=0."""
+        if os.getenv("FILESYNC_PRO_UPDATE_CHECK", "1").strip() == "0" or not self._preferencias.get("buscar_actualizaciones", True):
+            return
+        hoy = dt.date.today().isoformat()
+        if not forzar and self._preferencias.get("ultima_busqueda_version") == hoy:
+            return
+        self._preferencias["ultima_busqueda_version"] = hoy
+        guardar_preferencias(self._preferencias)
+
+        def trabajo():
+            req = request.Request(
+                GITHUB_RELEASES_API,
+                headers={"User-Agent": f"FileSync-Pro/{APP_VERSION}", "Accept": "application/vnd.github+json"},
+            )
+            with request.urlopen(req, timeout=8) as respuesta:  # nosec B310 - URL https fija (GITHUB_RELEASES_API)
+                versiones = json.loads(respuesta.read().decode("utf-8"))
+            publicadas = [v for v in versiones if isinstance(v, dict) and not v.get("draft") and v.get("tag_name")]
+            return max((self._version_tupla(v["tag_name"]), v["tag_name"]) for v in publicadas) if publicadas else None
+
+        def listo(resultado):
+            if resultado and resultado[0] > self._version_tupla(APP_VERSION):
+                self._version_nueva = resultado[1]
+                self.log(
+                    f"Hay una versión nueva de FileSync Pro ({resultado[1]}). Descárgala en {GITHUB_RELEASES_PAGE}",
+                    "exito",
+                )
+
+        self._en_segundo_plano(trabajo, listo, lambda exc: LOGGER.info("No se pudo buscar actualizaciones: %s", exc))
 
     def _cambiar_estado_botones(self, estado):
         """Habilita/deshabilita todos los botones principales a la vez

@@ -15,6 +15,7 @@ import datetime as dt
 import json
 import os
 import shutil
+import sys
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -51,13 +52,102 @@ def is_within(path: str | Path, parent: str | Path) -> bool:
         return False
 
 
-def validate_source_destination(source: str | Path, destination: str | Path) -> tuple[Path, Path]:
+def _platform_name(platform: str | None = None) -> str:
+    """'win', 'mac' o 'linux' (o el valor forzado, para pruebas)."""
+    if platform:
+        return platform
+    if sys.platform.startswith("win"):
+        return "win"
+    return "mac" if sys.platform == "darwin" else "linux"
+
+
+def _env_dirs(*names: str) -> list[Path]:
+    """Carpetas definidas por variables de entorno del sistema (las que existan)."""
+    found = []
+    for name in names:
+        value = os.environ.get(name, "").strip()
+        if value:
+            found.append(canonical(value))
+    return found
+
+
+def system_protected_dirs(home: str | Path | None = None, *, platform: str | None = None) -> list[Path]:
+    """Carpetas del sistema y de programas que la app nunca debe organizar.
+
+    Mover algo de aquí puede dañar Windows/macOS o la configuración de otros
+    programas (por ejemplo `AppData` guarda los datos de casi todas las apps
+    de Windows). `platform` permite probar cada sistema desde cualquier otro.
+    """
+    plat = _platform_name(platform)
+    home_path = canonical(home) if home else canonical(Path.home())
+    if plat == "win":
+        dirs = _env_dirs("SystemRoot", "windir", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData")
+        dirs += [home_path / "AppData"]
+    elif plat == "mac":
+        dirs = [Path(p) for p in ("/System", "/Library", "/Applications", "/usr", "/bin", "/sbin", "/opt", "/private/etc", "/cores")]
+        dirs += [home_path / "Library", home_path / "Applications"]
+    else:
+        dirs = [Path(p) for p in ("/usr", "/etc", "/bin", "/sbin", "/lib", "/lib64", "/opt", "/boot", "/proc", "/sys", "/dev", "/var/lib", "/snap")]
+        dirs += [home_path / ".config", home_path / ".local"]
+    return dirs
+
+
+def protected_folder_reason(
+    path: str | Path,
+    *,
+    home: str | Path | None = None,
+    app_storage: str | Path | None = None,
+    as_source: bool = True,
+    platform: str | None = None,
+) -> str | None:
+    """Explica por qué `path` no se puede usar, o devuelve `None` si es segura.
+
+    Reglas (las de origen son más estrictas porque el origen se vacía):
+    - Nunca la carpeta de datos de la propia app (licencia, diario, cuarentena).
+    - Nunca una carpeta del sistema o de programas (`system_protected_dirs`).
+    - Nunca la raíz del disco del sistema (`C:\\` o `/`).
+    - Como ORIGEN, tampoco la carpeta de usuario completa ni una carpeta que la
+      contenga (`C:\\Users`): incluirían `AppData`/`Library` y todo lo demás.
+    Los archivos temporales (`%TEMP%`) se permiten aunque vivan dentro de
+    `AppData`, porque no guardan configuración de programas.
+    """
+    target = canonical(path)
+    home_path = canonical(home) if home else canonical(Path.home())
+    if app_storage and (is_within(target, app_storage) or (as_source and is_within(app_storage, target))):
+        return "Esa carpeta contiene los datos privados de FileSync Pro (licencia e historial)."
+    plat = _platform_name(platform)
+    is_drive_root = target == Path(target.anchor)
+    if is_drive_root and (plat != "win" or target.anchor.lower() == home_path.anchor.lower()):
+        return "No se puede usar la unidad del sistema completa. Elige una carpeta concreta, como Descargas o Documentos."
+    if as_source and (target == home_path or is_within(home_path, target)):
+        return (
+            "No se puede organizar tu carpeta de usuario completa: incluye la configuración de tus programas. "
+            "Elige una subcarpeta, como Descargas, Documentos o Escritorio."
+        )
+    if is_within(target, tempfile.gettempdir()):
+        return None
+    for protected in system_protected_dirs(home_path, platform=platform):
+        if is_within(target, protected):
+            return "Esa es una carpeta del sistema o de programas instalados; organizarla podría dañarlos."
+    return None
+
+
+def validate_source_destination(
+    source: str | Path,
+    destination: str | Path,
+    *,
+    app_storage: str | Path | None = None,
+    home: str | Path | None = None,
+) -> tuple[Path, Path]:
     """Valida el par origen/destino antes de organizar archivos.
 
     Reglas de negocio:
     - El origen debe existir y ser una carpeta real.
     - Origen y destino pueden ser exactamente la misma carpeta (la app
       organiza en subcarpetas dentro de ella).
+    - Ni el origen ni el destino pueden ser carpetas protegidas (sistema,
+      programas, datos de la app, unidad del sistema; ver
+      `protected_folder_reason`).
     - Si son carpetas distintas, ninguna puede estar contenida dentro de la
       otra, porque si el destino estuviera dentro del origen, los archivos
       recién movidos podrían volver a aparecer en el escaneo del origen y
@@ -69,6 +159,12 @@ def validate_source_destination(source: str | Path, destination: str | Path) -> 
     source_path, destination_path = canonical(source), canonical(destination)
     if not source_path.is_dir():
         raise PathSafetyError("El directorio de origen no existe o no es accesible.")
+    reason = protected_folder_reason(source_path, home=home, app_storage=app_storage, as_source=True)
+    if reason:
+        raise PathSafetyError(f"Origen no permitido. {reason}")
+    reason = protected_folder_reason(destination_path, home=home, app_storage=app_storage, as_source=False)
+    if reason:
+        raise PathSafetyError(f"Destino no permitido. {reason}")
     # A shared root is safe: the UI builds its list of files before creating
     # organized subfolders, so those new files are not processed again.
     # Nested-but-different directories are still unsafe because they may be

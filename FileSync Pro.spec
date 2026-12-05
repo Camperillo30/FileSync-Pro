@@ -59,7 +59,8 @@ a = Analysis(
     pathex=[],
     binaries=[],
     datas=datas,
-    hiddenimports=[],
+    # openpyxl se importa solo al exportar a Excel; se declara para que siempre viaje en el paquete.
+    hiddenimports=['openpyxl'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
@@ -140,7 +141,7 @@ else:
         debug=False,
         bootloader_ignore_signals=False,
         strip=False,
-        upx=True,
+        upx=False,  # B18: UPX en un .exe sin firma dispara falsos positivos de antivirus
         upx_exclude=[],
         runtime_tmpdir=None,
         console=False,

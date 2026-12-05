@@ -12,4 +12,4 @@ El instalador/ejecutable de FileSync Pro incluye los siguientes componentes de t
 
 ## Bibliotecas de Python
 
-Pillow (licencia HPND), pytesseract (Apache 2.0), pypdf (BSD-3-Clause) y PyInstaller (GPL-2.0 con excepción que permite distribuir los programas que empaqueta).
+Pillow (licencia HPND), pytesseract (Apache 2.0), pypdf (BSD-3-Clause), openpyxl y et-xmlfile (MIT; exportación a Excel) y PyInstaller (GPL-2.0 con excepción que permite distribuir los programas que empaqueta).

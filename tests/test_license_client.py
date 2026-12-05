@@ -110,7 +110,9 @@ def test_activate_binds_code_and_returns_expiration(licenses, make):
     result = _client(licenses, make).activate_license(EMAIL, CODE_SHOWN, MACHINE_A)
     assert result["status"] == "active"
     assert result["plan_code"] == "basica"
-    assert result["license_key"] == CODE
+    # Desde la 3.3 la app guarda una credencial derivada, nunca el código del correo.
+    assert result["license_key"] == "h:" + _hash(CODE, EMAIL)
+    assert CODE not in json.dumps(result)
     # created_at (hora de Bogotá, UTC-5) + 30 días.
     assert result["next_payment_date"] == "2026-11-01T18:00:00-05:00"
     assert make.store[_hash(CODE, EMAIL)]["machine"] == MACHINE_A
@@ -211,7 +213,7 @@ def test_near_expiry_checks_make_but_not_more_than_twice_a_day(licenses, make):
     assert client.validate_license(EMAIL, CODE, MACHINE_A)["status"] == "active"
     assert make.requests == 1
     # Pasadas 12 horas vuelve a consultar.
-    state["subscription_checked_at"] = (dt.datetime.utcnow() - dt.timedelta(hours=13)).isoformat()
+    state["subscription_checked_at"] = (dt.datetime.now(dt.UTC).replace(tzinfo=None) - dt.timedelta(hours=13)).isoformat()
     client.validate_license(EMAIL, CODE, MACHINE_A)
     assert make.requests == 2
 
@@ -224,7 +226,7 @@ def test_expired_license_checks_make_and_picks_up_renewal(licenses, make):
     assert first["next_payment_date"] == "2026-11-01T18:00:00-05:00"
     # Make recibe un pago nuevo: actualiza created_at del mismo código.
     make.store[_hash(CODE, EMAIL)]["created_at"] = "2026-12-01T09:30:00"
-    state["subscription_checked_at"] = (dt.datetime.utcnow() - dt.timedelta(hours=13)).isoformat()
+    state["subscription_checked_at"] = (dt.datetime.now(dt.UTC).replace(tzinfo=None) - dt.timedelta(hours=13)).isoformat()
     renewed = client.validate_license(EMAIL, CODE, MACHINE_A)
     assert renewed["next_payment_date"] == "2026-12-31T09:30:00-05:00"
 

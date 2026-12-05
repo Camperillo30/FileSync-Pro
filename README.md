@@ -36,8 +36,13 @@ FileSync Pro todavía no tiene firma de código, así que SmartScreen muestra es
 
 - **Organización automática.** Clasifica por categoría (documentos, imágenes, video, audio, código, comprimidos...) y por año y mes. En las fotos usa la fecha EXIF cuando existe. Se puede usar la misma carpeta como origen y destino.
 - **Duplicados por contenido.** Compara el hash SHA-256 de cada archivo, no el nombre. Los duplicados no se borran: van a una cuarentena recuperable que se vacía sola a los 30 días.
-- **Extractor de facturas.** Lee PDF digitales, PDF escaneados e imágenes (PNG, JPG, TIFF...) y saca proveedor, NIT, número, fecha, subtotal, IVA y total. Exporta a CSV. El motor OCR (Tesseract, español e inglés) viene **dentro** del `.exe` y del `.app`.
-- **Operaciones seguras.** Escritura atómica, validación de rutas, cancelar y reanudar una organización a medias, y deshacer la última organización.
+- **Extractor de facturas.** Lee PDF digitales, PDF escaneados e imágenes (PNG, JPG, TIFF...) y saca proveedor, NIT, número, fecha, subtotal, IVA y total. Las **facturas electrónicas de la DIAN** (el XML, o el `.zip` que lo trae) se leen campo por campo, sin OCR y sin errores. Comprueba el **dígito de verificación del NIT**, permite **corregir** cualquier campo antes de exportar y exporta a **CSV** o a **Excel** con montos numéricos y totales. El motor OCR (Tesseract, español e inglés) viene **dentro** del `.exe` y del `.app`.
+- **Vista previa.** Muestra a dónde irá cada archivo antes de mover nada.
+- **Reglas propias.** «Si el nombre contiene *extracto*, va a la carpeta *Bancos*»: tienen prioridad sobre la categoría automática.
+- **Historial.** Las 5 últimas organizaciones quedan guardadas y cualquiera se puede deshacer.
+- **Vigilar una carpeta** (Premium). Organiza sola, cada minuto, lo que llega a Descargas u otra carpeta, esperando a que cada archivo termine de descargarse.
+- **Operaciones seguras.** No deja organizar carpetas del sistema, de programas, la carpeta de usuario completa ni sus propios datos. Si una carpeta ya está organizada, no toca lo que ya está en su sitio. Escribe en el diario cada movimiento antes de hacerlo, así que reanudar y deshacer funcionan incluso después de un apagón. Un archivo con problemas no detiene la organización. Deshacer conserva las copias que modificaste y se puede reintentar.
+- **Aviso de versión nueva**, una vez al día, consultando la lista pública de versiones en GitHub.
 - **Opcional:** borra las carpetas que quedan vacías en el origen, aunque nunca borra archivos.
 - **Modo oscuro** que se aplica a toda la ventana sin reiniciar y se recuerda.
 - **Atajos:** Ctrl/⌘+O (origen), Ctrl/⌘+D (destino), F5 (organizar) y F1 (tutorial guiado).
@@ -46,8 +51,15 @@ FileSync Pro todavía no tiene firma de código, así que SmartScreen muestra es
 
 ## Archivos
 
-- `Organizador.py`: la aplicación (interfaz, organizador, extractor de facturas, OCR y licencias).
-- `filesync_core/safety.py`: operaciones seguras de archivos (rutas, escritura atómica, cuarentena y purga).
+- `Organizador.py`: la ventana principal, las licencias y la configuración. Reexporta las clases que se movieron a los paquetes de abajo.
+- `filesync_core/organizador.py`: reglas de organización (categorías, fechas, recibos, reglas propias, nombres únicos).
+- `filesync_core/extractor_facturas.py` y `filesync_core/facturas.py`: extractor de facturas, factura electrónica DIAN, NIT y exportación segura a CSV y Excel.
+- `filesync_core/journal.py` y `filesync_core/recuperacion.py`: diario de cada organización, reanudar, deshacer e historial.
+- `filesync_core/rsa_verify.py`: verificación de firmas RSA de licencias, sin dependencias.
+- `filesync_core/almacenamiento.py`: carpeta de datos de la app y registro.
+- `filesync_core/safety.py`: operaciones seguras de archivos (carpetas protegidas, rutas, escritura atómica, cuarentena y purga).
+- `filesync_ui/`: tema claro y oscuro, diálogos en español y controles reutilizables.
+- `server/firma_licencias.gs` y `tools/generar_claves_licencia.py`: firma RSA opcional de licencias (ver `docs/LICENCIAS_RSA.md`).
 - `filesync_core/platform_compat.py`: diferencias entre Windows y macOS (tipografías, carpeta de datos, identificador de equipo, recorrido de carpetas, ubicación de Tesseract).
 - `FileSync Pro.spec`: especificación de PyInstaller, la misma para Windows y macOS.
 - `build.ps1`: compila `dist\FileSync Pro.exe` y el instalador en Windows, prepara y adelgaza el Tesseract incluido y, si el `.env` trae un certificado, firma todo.
@@ -59,6 +71,8 @@ FileSync Pro todavía no tiene firma de código, así que SmartScreen muestra es
 - `tools/probar_licencias_make.py`: prueba de punta a punta del flujo de licencias (pago simulado, correo, canje y renovación).
 - `.github/workflows/build-mac.yml`: compila la versión de Mac en GitHub Actions, para Apple Silicon e Intel.
 - `.github/workflows/release.yml`: compila Windows y Mac y publica la versión en Releases al subir una etiqueta `v*`.
+- `.github/workflows/ci.yml`: en cada push corre las pruebas en Windows y Linux, `ruff` y `pip-audit` (gratis en repositorios públicos). `.github/dependabot.yml` avisa de dependencias desactualizadas.
+- `CHANGELOG.md` y `PROGRESO_MEJORAS.md`: cambios por versión y registro de la última auditoría.
 - `packaging/notas_version.md`: notas que acompañan cada versión publicada.
 - `tests/`: pruebas automáticas (`pytest`).
 - `assets/`: íconos y logo.
@@ -75,10 +89,13 @@ python Organizador.py
 Pruebas y estilo:
 
 ```powershell
-pip install pytest ruff
+pip install -r requirements-dev.txt
 python -m pytest
-ruff check .
+ruff check Organizador.py filesync_core filesync_ui tools tests --select F,E9
+pip-audit -r requirements-desktop.txt
 ```
+
+Las pruebas incluyen pruebas de integración que abren la ventana real; en Linux se corren con `xvfb-run -a python -m pytest`.
 
 El **modo desarrollador** (todas las funciones sin licencia) solo existe al ejecutar desde el código fuente. Se activa con `FILESYNC_PRO_DEV_MODE=1` o poniendo el nombre del equipo en `FILESYNC_PRO_DEV_HOSTNAMES`. Para probar la app como la vería un cliente se usa `FILESYNC_PRO_SIMULATE_CUSTOMER=1`.
 
@@ -148,20 +165,20 @@ Flujo de compra: la app abre el link de pago de **Wompi** de la licencia elegida
 | --- | --- | --- | --- |
 | Básica | $18.900 | Organización por categoría y por fecha, detección de recibos, extractor de facturas y modo oscuro | 3 |
 | Pro | $33.900 | Todo lo de Básica + duplicados con cuarentena, filtro por tipo de archivo y deshacer | 10 |
-| Premium | $59.900 | Todo lo de Pro + soporte prioritario directo | Ilimitados |
+| Premium | $59.900 | Todo lo de Pro + vigilar una carpeta + soporte prioritario directo | Ilimitados |
 
 Un uso es una organización completa o un lote de facturas procesado. Analizar un directorio y deshacer no gastan usos.
 
 **Demo única:** quien no tiene licencia puede probar todas las funciones una vez por equipo, durante 24 horas, hasta 50 archivos y 3 facturas. Lo que se acabe primero. Make registra cada equipo, así que borrar los datos locales no da otra demo. La app guarda una copia del estado en el registro de Windows y detecta si se atrasa el reloj.
 
-Son protecciones contra la manipulación casual, no contra la ingeniería inversa del `.exe`.
+Desde la versión 3.3 la app guarda junto a la licencia la respuesta firmada del servidor y la vuelve a comprobar en cada arranque: editar el archivo de licencia o copiarlo a otro equipo la invalida hasta consultar al servidor, y atrasar el reloj más de 24 horas también. El código del correo ya no se guarda en disco. La app también sabe verificar firmas **RSA**, con las que el ejecutable no contiene nada que sirva para fabricar una licencia; activarlas es opcional y gratuito (ver `docs/LICENCIAS_RSA.md`). Ninguna de estas protecciones impide que alguien modifique el propio ejecutable.
 
 ## Datos locales
 
 - Windows: `%APPDATA%\FileSync Pro`. La licencia va cifrada con DPAPI.
 - macOS: `~/Library/Application Support/FileSync Pro`. El archivo de licencia queda con permisos solo para el usuario.
 
-Ahí están la licencia, `preferencias.json` (modo oscuro y purga automática), la cuarentena de duplicados (`duplicate_quarantine/<fecha>`) y el registro para reanudar o deshacer organizaciones.
+Ahí están la licencia, `preferencias.json` (modo oscuro, purga automática y aviso de versión), `reglas.json` (reglas propias), la cuarentena de duplicados (`duplicate_quarantine/<fecha>`), el registro para reanudar o deshacer organizaciones y `historial_organizaciones/` (las 5 últimas).
 
 ## Detalles técnicos destacados
 

@@ -131,22 +131,55 @@ def is_macos_skipped_dir(name: str) -> bool:
     return name.lower() in MACOS_METADATA_DIRS or is_macos_package_dir(name)
 
 
+# --- Archivos ocultos y de sistema en Windows --------------------------------
+# Atributos de Windows (`stat().st_file_attributes`); se definen aquí porque el
+# módulo `stat` solo los trae en Windows.
+_WIN_HIDDEN = 0x2
+_WIN_SYSTEM = 0x4
+# Archivos y carpetas que Windows crea solo; moverlos rompe la carpeta
+# (`desktop.ini` guarda su icono y nombre) o no sirve de nada.
+WINDOWS_SYSTEM_FILES = frozenset({"desktop.ini", "thumbs.db", "ehthumbs.db", "ehthumbs_vista.db"})
+WINDOWS_SYSTEM_DIRS = frozenset({"$recycle.bin", "system volume information", "$windows.~bt", "$windows.~ws"})
+
+
+def is_windows_hidden_or_system(path: str | Path, name: str | None = None) -> bool:
+    """True si un archivo/carpeta de Windows es oculto o de sistema.
+
+    Se mira primero el nombre (no requiere tocar el disco) y después los
+    atributos reales. Si no se pueden leer, se asume que NO es de sistema.
+    """
+    lowered = (name or Path(path).name).lower()
+    if lowered in WINDOWS_SYSTEM_FILES or lowered in WINDOWS_SYSTEM_DIRS:
+        return True
+    try:
+        attributes = getattr(os.stat(path, follow_symlinks=False), "st_file_attributes", 0)
+    except OSError:
+        return False
+    return bool(attributes & (_WIN_HIDDEN | _WIN_SYSTEM))
+
+
 def walk_files(
-    top: str | Path, topdown: bool = True, *, mac: bool | None = None
+    top: str | Path, topdown: bool = True, *, mac: bool | None = None, windows: bool | None = None
 ) -> Iterator[tuple[str, list[str], list[str]]]:
     """Igual que `os.walk`, pero en macOS omite los paquetes (`.app`, ...), las
     carpetas de sistema y los archivos de metadatos (`.DS_Store`, `._*`).
 
-    Fuera de macOS entrega exactamente lo mismo que `os.walk`. Se entrega la
+    En Windows omite los archivos y carpetas ocultos o de sistema
+    (`desktop.ini`, `Thumbs.db`, `$RECYCLE.BIN`...). En Linux entrega
+    exactamente lo mismo que `os.walk`. Se entrega la
     MISMA lista `dirnames` que usa `os.walk`, así que quien llama puede seguir
     ordenándola o podándola en el sitio (`topdown=True`). Con `topdown=False`
     no se puede podar carpetas, por eso las rutas dentro de un paquete se deben
     filtrar con `is_inside_macos_package`.
     """
+    on_windows = IS_WINDOWS if windows is None else windows
     for root, dirnames, filenames in os.walk(top, topdown=topdown):
         if IS_MAC if mac is None else mac:
             dirnames[:] = [name for name in dirnames if not is_macos_skipped_dir(name)]
             filenames = [name for name in filenames if not is_macos_metadata_file(name)]
+        if on_windows:
+            dirnames[:] = [n for n in dirnames if not is_windows_hidden_or_system(os.path.join(root, n), n)]
+            filenames = [n for n in filenames if not is_windows_hidden_or_system(os.path.join(root, n), n)]
         yield root, dirnames, filenames
 
 

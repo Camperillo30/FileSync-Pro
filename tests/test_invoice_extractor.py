@@ -1,6 +1,5 @@
 """Pruebas del extractor de facturas: tarifas de IVA y PDFs escaneados."""
 
-import io
 import shutil
 import sys
 from pathlib import Path

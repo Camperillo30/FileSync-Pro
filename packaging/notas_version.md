@@ -17,7 +17,9 @@ La app incluye una **demo gratis** de 24 horas. Para seguir usándola, compra un
 
 ### Novedades
 
-- Cada código de activación sirve en hasta 3 equipos (antes, uno).
-- Todos los diálogos están en español y con la paleta de la app.
-- Los textos de la app hablan de "licencias" (Básica, Pro y Premium).
-- Se quitó código viejo del sistema de licencias.
+- **Más seguridad para tus archivos:** la app ya no deja organizar carpetas del sistema, de programas ni tu carpeta de usuario completa; no renombra lo que ya estaba ordenado; un archivo con problemas no detiene la organización, y deshacer funciona incluso después de un apagón.
+- **Facturas electrónicas DIAN:** el XML (o el .zip) se lee exacto, sin OCR. Dígito de verificación del NIT, corrección manual de campos y exportación a **Excel**.
+- **Vista previa, reglas propias e historial** de las 5 últimas organizaciones, con deshacer para cualquiera.
+- **Vigilar una carpeta** (Premium): organiza sola lo que llega a Descargas.
+- **Más rápida:** revisa las carpetas en segundo plano, solo compara archivos del mismo tamaño para buscar duplicados y la detección de recibos por OCR viene apagada.
+- **Licencias más seguras** y aviso cuando hay una versión nueva.

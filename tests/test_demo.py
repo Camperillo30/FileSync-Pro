@@ -243,7 +243,7 @@ def test_duplicates_do_not_spend_demo(org, tmp_path):
 def _mover_inicio(lm, horas_atras):
     import datetime as dt
 
-    inicio = dt.datetime.utcnow() - dt.timedelta(hours=horas_atras)
+    inicio = dt.datetime.now(dt.UTC).replace(tzinfo=None) - dt.timedelta(hours=horas_atras)
     lm.state["demo"]["started_at"] = inicio.isoformat()
     lm.state["demo"]["last_seen_at"] = inicio.isoformat()
     lm._save_state()
@@ -267,7 +267,7 @@ def test_turning_clock_back_ends_demo(org):
 
     lm = org.LicenseManager()
     lm.start_demo_local()
-    futuro = (dt.datetime.utcnow() + dt.timedelta(hours=3)).isoformat()
+    futuro = (dt.datetime.now(dt.UTC).replace(tzinfo=None) + dt.timedelta(hours=3)).isoformat()
     lm.state["demo"]["last_seen_at"] = futuro  # La app ya vio una hora "más adelante".
     assert not lm.is_demo_active()
 
@@ -277,7 +277,7 @@ def test_restoring_old_copy_does_not_extend_time(org):
     lm.start_demo_local()
     _mover_inicio(lm, 25)
     viejo = lm.license_file.read_bytes()
-    lm.state["demo"]["started_at"] = __import__("datetime").datetime.utcnow().isoformat()
+    lm.state["demo"]["started_at"] = __import__("datetime").datetime.now(__import__("datetime").UTC).replace(tzinfo=None).isoformat()
     lm.license_file.write_bytes(viejo)
     # La copia de respaldo guarda el inicio más antiguo: sigue vencida.
     assert not org.LicenseManager().is_demo_active()

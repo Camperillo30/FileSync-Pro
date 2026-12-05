@@ -109,3 +109,7 @@ Thumbs.db
 *.tar.xz
 *.tar.zst
 !.env.example
+
+# Claves RSA de licencias (nunca al repositorio) y respaldo local de la auditoria
+claves_licencia/
+_respaldo_original/
