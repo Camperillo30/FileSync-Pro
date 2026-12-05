@@ -23,18 +23,20 @@ Hoy Make firma cada respuesta con un secreto que también viaja dentro del ejecu
    Se crea `claves_licencia/` (Git la ignora). Copia `privada_pkcs8.pem` a un lugar seguro fuera del proyecto.
 
 2. **Apps Script.** En [script.google.com](https://script.google.com) crea un proyecto nuevo y pega el contenido de `server/firma_licencias.gs`.
-   - Configuración del proyecto → Propiedades del script → agrega `PRIVATE_KEY` con el contenido completo de `privada_pkcs8.pem` y `SHARED_TOKEN` con el de `token_compartido.txt`.
+   - Configuración del proyecto (engranaje) → **Propiedades de script** → **Añadir propiedad de script**: `PRIVATE_KEY` con el contenido completo de `privada_pkcs8.pem` y `SHARED_TOKEN` con el de `token_compartido.txt`. Guarda.
+   - No importa que el cuadro convierta los saltos de línea de la clave en espacios: el script la repara antes de usarla.
    - Ejecuta `probarFirma` una vez (Google pedirá permiso) y revisa que el registro muestre una firma.
-   - Implementar → Nueva implementación → Aplicación web. «Ejecutar como»: tú. «Quién tiene acceso»: cualquier usuario. Copia la URL.
+   - Implementar → Nueva implementación → Aplicación web. «Ejecutar como»: tú. «Quién tiene acceso»: cualquier usuario. Copia la URL que termina en `/exec`.
+   - Si más adelante cambias el código, usa Implementar → Gestionar implementaciones → editar → «Nueva versión», para conservar la misma URL.
 
-3. **Make.** En el escenario de canje («Canje de codigo»), justo antes del módulo que responde al webhook, agrega un módulo **HTTP → Make a request**:
-   - URL: la de la aplicación web. Método: POST. Tipo de cuerpo: JSON.
-   - Cuerpo: `{"token": "<SHARED_TOKEN>", "message": "<los mismos campos que hoy firmas, unidos con |, SIN el secreto al final>"}`.
-     - Canje: `code_hash|machine|nonce|plan|reference|meses|created_at`.
-     - Demo: `fsdemo-<equipo>|machine|nonce|granted o used`.
-   - Activa «Parse response» y agrega al JSON de respuesta del webhook el campo `"rsa_sig": "<rsa_sig del módulo HTTP>"`. Deja también el campo `sig` actual: así las versiones anteriores de la app siguen funcionando.
-   - Haz lo mismo en la rama de la demo.
-   - Si CipherVault usa el mismo escenario, su app ignora el campo nuevo, así que no se rompe.
+3. **Make.** En el escenario «CipherVault - Canje de codigo» ya están los tres módulos HTTP (configurados el 5 de diciembre de 2026):
+   - **31 «Firma RSA FileSync»**, en la ruta «Existe», después de la firma de Cloudflare de CipherVault. Mensaje: `code_hash|machine|nonce|plan|reference|meses|created_at`. Lo usan las respuestas 8 y 9.
+   - **32 «Firma RSA demo»**, en «Demo FileSync Pro: primera vez». Mensaje: `code_hash|machine|nonce|granted`. Lo usa la respuesta 13.
+   - **33 «Firma RSA demo usada»**, primer módulo de «Demo FileSync Pro: ya usada» (el filtro de la ruta está en él). Mensaje: `code_hash|machine|nonce|used`. Lo usa la respuesta 14.
+   - Cuerpo de cada uno: `{"token":"<SHARED_TOKEN>","message":"<mensaje>"}`, JSON, «Parse response» activado y **«Follow all redirect» activado** (Apps Script responde con una redirección).
+   - Cada uno tiene un manejador de errores *Resume*: si Google falla, la respuesta sale igual pero sin `rsa_sig`, y las activaciones de CipherVault no se afectan.
+   - Las respuestas agregan `"rsa_sig":"{{N.data.rsa_sig}}"` y conservan `sig`, para que las versiones anteriores sigan funcionando. CipherVault ignora el campo nuevo.
+   - Si cambias la URL del script o el token, actualízalos en los tres módulos.
 
 4. **Probar sin publicar.** Agrega a tu `.env` la línea de `claves_licencia/publica_para_env.txt`:
 
@@ -42,7 +44,7 @@ Hoy Make firma cada respuesta con un secreto que también viaja dentro del ejecu
    FILESYNC_PRO_LICENSE_PUBLIC_KEY=-----BEGIN PUBLIC KEY-----\nMIIB...\n-----END PUBLIC KEY-----
    ```
 
-   Corre la app desde el código (`python Organizador.py`) y usa «Verificar licencia» con un código de prueba. Si Make no devuelve `rsa_sig`, la app dirá que la respuesta no pudo verificarse: revisa el paso 3.
+   Debe quedar en **una sola línea** (si pegas `publica.pem`, que tiene varias, el `.env` solo lee la primera). Corre la app desde el código con el entorno del proyecto (`.\.venv313\Scripts\python.exe Organizador.py`) y usa «Verificar licencia» con un código de prueba. Si Make no devuelve `rsa_sig`, la app dirá que la respuesta no pudo verificarse: revisa el paso 3.
 
 5. **Publicar.** Compila con `build.ps1` (y agrega la misma clave a `FILESYNC_PRO_RUNTIME_CONFIG` en los secretos de GitHub para el build de Mac). Cuando todos tus clientes tengan esta versión, cambia `FILESYNC_PRO_LICENSE_SIGNING_SECRET` en Make y en el `.env`: el secreto viejo, que ya circuló dentro de ejecutables anteriores, deja de servir.
 

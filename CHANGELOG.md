@@ -27,4 +27,9 @@ Implementación de la auditoría técnica del 4 de diciembre de 2026. Detalle y 
 ### Código
 - `Organizador.py` se dividió en `filesync_core/` y `filesync_ui/` (de 6.675 a 6.115 líneas, aun con las funciones nuevas); reexporta lo movido.
 - Sin `datetime.utcnow()`, sin código muerto, UPX desactivado (B17–B19). Textos con tildes (B20).
-- CI con pruebas en Windows y Linux, `ruff` y `pip-audit`; Dependabot (B22). 156 pruebas automáticas.
+- CI con pruebas en Windows y Linux, `ruff` y `pip-audit`; Dependabot (B22). 159 pruebas automáticas.
+
+### Firma RSA (5 de diciembre)
+- Una clave pública mal pegada en el `.env` ya no impide abrir la app: se registra el error y se sigue con la firma anterior. También se acepta entre comillas, con saltos de Windows o sin las líneas BEGIN/END.
+- `build.ps1` no compila si la clave pública está incompleta.
+- `server/firma_licencias.gs` repara la clave privada cuando «Propiedades de script» convierte sus saltos de línea en espacios (error «Argumento no válido: key»).
