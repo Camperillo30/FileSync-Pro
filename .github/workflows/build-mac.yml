@@ -46,6 +46,15 @@
                 faltan = [k for k in ("FILESYNC_PRO_LICENSE_REDEEM_URL", "FILESYNC_PRO_LICENSE_SIGNING_SECRET", "WOMPI_SUBSCRIPTION_LINK_MAP") if not config.get(k)]
                 if faltan:
                     sys.exit("::error::Faltan claves en FILESYNC_PRO_RUNTIME_CONFIG: " + ", ".join(faltan))
+                clave = str(config.get("FILESYNC_PRO_LICENSE_PUBLIC_KEY") or "")
+                if clave:
+                    sys.path.insert(0, os.getcwd())
+                    from filesync_core.rsa_verify import InvalidPublicKey, load_public_key_pem
+                    try:
+                        load_public_key_pem(clave.replace("\\n", "\n"))
+                    except InvalidPublicKey as exc:
+                        sys.exit(f"::error::FILESYNC_PRO_LICENSE_PUBLIC_KEY del secret no es valida ({exc}). Pon solo el Base64 que muestra tools/diagnostico_licencia.py.")
+                    print("Clave publica RSA valida")
                 with open("desktop_runtime_config.json", "w", encoding="utf-8") as handle:
                     json.dump(config, handle, indent=4)
                 print("desktop_runtime_config.json generado con", len(config), "claves; el secreto mide", len(config["FILESYNC_PRO_LICENSE_SIGNING_SECRET"]), "caracteres")

@@ -36,6 +36,10 @@ pytestmark = pytest.mark.skipif(not _hay_pantalla(), reason="Se necesita una pan
 @pytest.fixture()
 def app(tmp_path, monkeypatch):
     monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
+    # En macOS los datos van a ~/Library/Application Support (no usa APPDATA):
+    # sin esto, el historial y la licencia se compartían entre pruebas.
+    (tmp_path / "home").mkdir()
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("FILESYNC_PRO_UPDATE_CHECK", "0")  # las pruebas no consultan GitHub
     import Organizador as O
 

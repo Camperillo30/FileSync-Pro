@@ -94,6 +94,11 @@ jobs:
           if ($cfg.FILESYNC_PRO_DEFAULT_PLAN_CODE) { $env:FILESYNC_PRO_DEFAULT_PLAN_CODE = $cfg.FILESYNC_PRO_DEFAULT_PLAN_CODE }
           # Clave PUBLICA RSA (opcional, docs/LICENCIAS_RSA.md): sin esta línea el .exe saldría sin firma RSA.
           if ($cfg.FILESYNC_PRO_LICENSE_PUBLIC_KEY) { $env:FILESYNC_PRO_LICENSE_PUBLIC_KEY = $cfg.FILESYNC_PRO_LICENSE_PUBLIC_KEY }
+          if ($env:FILESYNC_PRO_LICENSE_PUBLIC_KEY) {
+            # Una clave mal copiada haría que el .exe ignore la firma RSA sin avisar: mejor detener la publicación.
+            python -c "import os; from filesync_core.rsa_verify import load_public_key_pem; load_public_key_pem(os.environ['FILESYNC_PRO_LICENSE_PUBLIC_KEY'].replace('\\n', '\n')); print('Clave publica RSA valida')"
+            if ($LASTEXITCODE -ne 0) { throw "FILESYNC_PRO_LICENSE_PUBLIC_KEY del secret no es valida. Pon solo el Base64 que muestra tools\diagnostico_licencia.py." }
+          }
           $env:WOMPI_SUBSCRIPTION_LINK_MAP = ($cfg.WOMPI_SUBSCRIPTION_LINK_MAP | ConvertTo-Json -Compress)
           # El entorno que usa build.ps1, creado con el Python 3.13 de setup-python.
           python -m venv .venv313
