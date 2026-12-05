@@ -45,13 +45,31 @@ def _read_tlv(data: bytes, offset: int) -> tuple[int, bytes, int]:
     return tag, data[offset:end], end
 
 
+def _limpiar_pem(pem: str) -> str:
+    """Tolera las formas habituales de pegar la clave en un .env o un JSON:
+    entre comillas, con "\\n" escritos como texto o con saltos de Windows."""
+    texto = str(pem or "").strip()
+    if len(texto) >= 2 and texto[0] == texto[-1] and texto[0] in "\"'":
+        texto = texto[1:-1].strip()
+    return texto.replace("\\r\\n", "\n").replace("\\n", "\n").replace("\r\n", "\n")
+
+
 def load_public_key_pem(pem: str) -> tuple[int, int]:
     """Convierte una clave pública PEM (SubjectPublicKeyInfo) en `(n, e)`."""
-    match = re.search(r"-----BEGIN PUBLIC KEY-----(.+?)-----END PUBLIC KEY-----", pem or "", re.S)
-    if not match:
-        raise InvalidPublicKey("Falta el bloque BEGIN/END PUBLIC KEY.")
+    texto = _limpiar_pem(pem)
+    match = re.search(r"-----BEGIN PUBLIC KEY-----(.+?)-----END PUBLIC KEY-----", texto, re.S)
+    if match:
+        cuerpo = "".join(match.group(1).split())
+    elif "-----" not in texto and re.fullmatch(r"[A-Za-z0-9+/=\s]{64,}", texto):
+        # Solo el Base64, sin las líneas BEGIN/END.
+        cuerpo = "".join(texto.split())
+    else:
+        raise InvalidPublicKey(
+            "Falta el bloque BEGIN/END PUBLIC KEY. En el .env la clave debe ir en UNA sola línea "
+            "(copia claves_licencia/publica_para_env.txt)."
+        )
     try:
-        der = base64.b64decode("".join(match.group(1).split()), validate=True)
+        der = base64.b64decode(cuerpo, validate=True)
     except ValueError as exc:
         raise InvalidPublicKey("La clave pública no es Base64 válido.") from exc
     tag, spki, _ = _read_tlv(der, 0)

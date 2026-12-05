@@ -100,7 +100,7 @@ from filesync_ui.tema import TEMA_CLARO, TEMA_OSCURO, _fs, aplicar_barra_titulo
 from filesync_ui.widgets import TooltipCelda
 from filesync_core.facturas import nit_status, write_csv, write_xlsx
 from filesync_core.journal import undo_entries
-from filesync_core.rsa_verify import load_public_key_pem, verify_pkcs1_sha256
+from filesync_core.rsa_verify import InvalidPublicKey, load_public_key_pem, verify_pkcs1_sha256
 from filesync_core.safety import (
     PathSafetyError,
     atomic_write_bytes,
@@ -415,7 +415,7 @@ APP_VERSION = "3.3.0"
 GITHUB_REPO = "Camperillo30/FileSync-Pro"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=5"
 GITHUB_RELEASES_PAGE = f"https://github.com/{GITHUB_REPO}/releases"
-APP_AUTHOR = "S.C.A"
+APP_AUTHOR = "S.C.A Soutions"
 # Por encima de esta cantidad de archivos, la confirmación pide revisar el
 # origen con un aviso destacado (una carpeta equivocada se nota antes).
 UMBRAL_CORRIDA_GRANDE = 5000
@@ -636,7 +636,7 @@ class LicenseManager:
     # Dónde se guarda la COPIA de respaldo del estado de la demo (además de license.json).
     # Si alguien borra la carpeta de datos de la app, la copia del registro de Windows
     # recuerda que la demo ya se usó (y viceversa). En macOS es un archivo oculto aparte.
-    DEMO_MIRROR_REG_KEY = r"Software\S.C.A\FileSync Pro"
+    DEMO_MIRROR_REG_KEY = r"Software\S.C.A Solutions\FileSync Pro"
     DEMO_MIRROR_REG_VALUE = "ui_cache"
     DEMO_STATUS_ORDER = {"none": 0, "active": 1, "exhausted": 2}
 
@@ -1408,7 +1408,18 @@ class MakeCodeLicenseClient:
         # Clave pública RSA del servidor de firmas (ver `docs/LICENCIAS_RSA.md`).
         # Si está configurada, TODA respuesta debe traer una firma RSA válida;
         # el secreto compartido deja de bastar para fabricar una respuesta.
-        self.public_key = load_public_key_pem(public_key_pem) if (public_key_pem or "").strip() else None
+        self.public_key = None
+        self.public_key_error = ""
+        if (public_key_pem or "").strip():
+            try:
+                self.public_key = load_public_key_pem(public_key_pem)
+            except InvalidPublicKey as exc:
+                # Una clave mal pegada no debe impedir que la app abra: se avisa
+                # en el registro y se sigue con el esquema anterior (secreto de
+                # Make), que es el mismo nivel de seguridad de la versión 3.2.
+                # build.ps1 rechaza compilar con una clave así.
+                self.public_key_error = str(exc)
+                LOGGER.error("FILESYNC_PRO_LICENSE_PUBLIC_KEY no es válida y se ignora: %s", exc)
         # Función que devuelve el estado local de licencia (dict de LicenseManager).
         # Sirve para decidir si hace falta consultar a Make o basta lo guardado.
         self._state_provider = state_provider

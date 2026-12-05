@@ -95,6 +95,11 @@ if ([string]::IsNullOrWhiteSpace($embeddedDesktopConfig.FILESYNC_PRO_LICENSE_SIG
     Write-Warning "FILESYNC_PRO_LICENSE_SIGNING_SECRET está vacío (agrégalo a tu .env). Sin él, el ejecutable no podrá activar ningún código de licencia."
 }
 
+$publicKeyValue = [string]$embeddedDesktopConfig.FILESYNC_PRO_LICENSE_PUBLIC_KEY
+if (-not [string]::IsNullOrWhiteSpace($publicKeyValue) -and ($publicKeyValue -notmatch "BEGIN PUBLIC KEY" -or $publicKeyValue -notmatch "END PUBLIC KEY")) {
+    throw "FILESYNC_PRO_LICENSE_PUBLIC_KEY esta incompleta en tu .env: debe ir en UNA sola linea con BEGIN y END (copia claves_licencia\publica_para_env.txt)."
+}
+
 $embeddedDesktopConfig | ConvertTo-Json -Depth 6 | Set-Content $desktopConfigPath -Encoding UTF8
 
 # --- Firma de codigo (opcional) -------------------------------------------------------------------

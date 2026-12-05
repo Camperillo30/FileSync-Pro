@@ -32,7 +32,7 @@ function doPost(e) {
       if (!mensaje || mensaje.length > 2000) {
         respuesta = { ok: false, error: "bad_message" };
       } else {
-        var firma = Utilities.computeRsaSha256Signature(mensaje, props.getProperty("PRIVATE_KEY"));
+        var firma = Utilities.computeRsaSha256Signature(mensaje, clavePrivada_());
         respuesta = { ok: true, rsa_sig: Utilities.base64Encode(firma) };
       }
     }
@@ -40,6 +40,25 @@ function doPost(e) {
     respuesta = { ok: false, error: "server_error" };
   }
   return ContentService.createTextOutput(JSON.stringify(respuesta)).setMimeType(ContentService.MimeType.JSON);
+}
+
+/**
+ * Lee PRIVATE_KEY y la deja en formato PEM válido. Al pegar la clave en
+ * "Propiedades de script", los saltos de línea suelen convertirse en espacios
+ * (o en el texto "\n"), y Apps Script responde "Argumento no válido: key".
+ * Aquí se quitan encabezados y espacios y se vuelve a armar la clave con
+ * líneas de 64 caracteres.
+ */
+function clavePrivada_() {
+  var cruda = String(PropertiesService.getScriptProperties().getProperty("PRIVATE_KEY") || "");
+  var cuerpo = cruda
+    .replace(/\\n/g, "\n")
+    .replace(/-----BEGIN [A-Z ]+-----/g, "")
+    .replace(/-----END [A-Z ]+-----/g, "")
+    .replace(/[^A-Za-z0-9+\/=]/g, "");
+  if (!cuerpo) throw new Error("Falta la propiedad PRIVATE_KEY");
+  var lineas = cuerpo.match(/.{1,64}/g).join("\n");
+  return "-----BEGIN PRIVATE KEY-----\n" + lineas + "\n-----END PRIVATE KEY-----\n";
 }
 
 function igualesEnTiempoConstante_(a, b) {
@@ -51,6 +70,6 @@ function igualesEnTiempoConstante_(a, b) {
 
 /** Prueba manual desde el editor: debe registrar una firma en Base64. */
 function probarFirma() {
-  var firma = Utilities.computeRsaSha256Signature("prueba|filesync", PropertiesService.getScriptProperties().getProperty("PRIVATE_KEY"));
+  var firma = Utilities.computeRsaSha256Signature("prueba|filesync", clavePrivada_());
   Logger.log(Utilities.base64Encode(firma));
 }

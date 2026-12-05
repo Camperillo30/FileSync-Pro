@@ -65,6 +65,28 @@ def test_rsa_rechaza_claves_debiles_o_mal_formadas():
         load_public_key_pem("no es una clave")
 
 
+def test_rsa_acepta_la_clave_pegada_de_varias_formas(llaves):
+    privada, pem = llaves
+    esperada = load_public_key_pem(pem)
+    una_linea = pem.strip().replace("\n", "\\n")  # como en publica_para_env.txt
+    cuerpo = "".join(line for line in pem.splitlines() if "-----" not in line)
+    for variante in (
+        una_linea,
+        f'"{una_linea}"',
+        f"'{una_linea}'",
+        pem.replace("\n", "\r\n"),
+        cuerpo,
+        "  " + pem + "  ",
+    ):
+        assert load_public_key_pem(variante) == esperada, variante[:40]
+
+
+def test_rsa_rechaza_solo_la_primera_linea_del_pem():
+    # Error típico: pegar el PEM de varias líneas en el .env, que solo lee la primera.
+    with pytest.raises(InvalidPublicKey, match="UNA sola línea"):
+        load_public_key_pem("-----BEGIN PUBLIC KEY-----")
+
+
 # --- Servidor falso de Make ---------------------------------------------------------
 class ServidorFalso:
     """Imita el webhook de canje; puede firmar con el secreto, con RSA o con ambos."""
@@ -255,6 +277,12 @@ def test_el_foco_de_un_campo_no_dispara_la_revision(O):
 
     gui._al_enfocar_ventana(Evento())
     assert not hilos
+
+
+def test_una_clave_publica_mal_pegada_no_impide_abrir_la_app(O, caplog):
+    cliente = O.MakeCodeLicenseClient("https://example.com/hook", SECRET, public_key_pem="-----BEGIN PUBLIC KEY-----")
+    assert cliente.public_key is None
+    assert "UNA sola línea" in cliente.public_key_error
 
 
 def test_solo_se_aceptan_urls_https(O):

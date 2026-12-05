@@ -13,7 +13,7 @@
   #define AppVersion "0.0.0"
 #endif
 #define AppName "FileSync Pro"
-#define AppPublisher "S.C.A"
+#define AppPublisher "S.C.A Solutions"
 #define AppExeName "FileSync Pro.exe"
 #define AppURL "https://claude.ai/artifact/7Pc89QFJihBon8PRmTnSno"
 
