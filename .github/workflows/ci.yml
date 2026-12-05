@@ -1,0 +1,53 @@
+# Pruebas automáticas en cada push y pull request (auditoría B22).
+# Costo: $0. Los ejecutores estándar de GitHub son gratuitos en repositorios públicos;
+# este flujo usa solo ubuntu-latest y windows-latest (nunca ejecutores "larger", que sí cobran).
+name: Pruebas
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pruebas-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pruebas:
+    name: Pruebas (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    env:
+      FILESYNC_PRO_UPDATE_CHECK: "0"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Instalar dependencias
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-desktop.txt -r requirements-dev.txt
+      - name: Pantalla virtual para Tkinter (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb
+      - name: Análisis estático (ruff)
+        run: python -m ruff check Organizador.py filesync_core filesync_ui tools tests --select F,E9
+      - name: Dependencias con vulnerabilidades conocidas (pip-audit)
+        if: runner.os == 'Linux'
+        run: python -m pip_audit -r requirements-desktop.txt
+      - name: Pruebas (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a python -m pytest
+      - name: Pruebas (Windows)
+        if: runner.os == 'Windows'
+        run: python -m pytest
