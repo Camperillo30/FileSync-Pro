@@ -1,0 +1,13 @@
+# Avisos semanales de dependencias desactualizadas o con vulnerabilidades. Gratis en GitHub.
+version: 2
+updates:
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
