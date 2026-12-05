@@ -1,6 +1,6 @@
 # Cambios
 
-## 3.3.0 (sin publicar)
+## 3.3.0 (5 de diciembre de 2026)
 
 Implementación de la auditoría técnica del 4 de diciembre de 2026. Detalle y pruebas de cada punto en `PROGRESO_MEJORAS.md`.
 
@@ -32,4 +32,7 @@ Implementación de la auditoría técnica del 4 de diciembre de 2026. Detalle y 
 ### Firma RSA (5 de diciembre)
 - Una clave pública mal pegada en el `.env` ya no impide abrir la app: se registra el error y se sigue con la firma anterior. También se acepta entre comillas, con saltos de Windows o sin las líneas BEGIN/END.
 - `build.ps1` no compila si la clave pública está incompleta.
+- `tools/diagnostico_licencia.py` muestra la respuesta real del servicio de licencias, comprueba las dos firmas y da la línea correcta de la clave para el `.env`.
+- Make agrega `rsa_sig` filtrado, de modo que una página de error de Google nunca rompe la respuesta.
+- El build de Windows en GitHub Actions ahora incluye la clave pública si está en `FILESYNC_PRO_RUNTIME_CONFIG`.
 - `server/firma_licencias.gs` repara la clave privada cuando «Propiedades de script» convierte sus saltos de línea en espacios (error «Argumento no válido: key»).

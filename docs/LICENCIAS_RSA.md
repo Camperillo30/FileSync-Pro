@@ -35,16 +35,12 @@ Hoy Make firma cada respuesta con un secreto que también viaja dentro del ejecu
    - **33 «Firma RSA demo usada»**, primer módulo de «Demo FileSync Pro: ya usada» (el filtro de la ruta está en él). Mensaje: `code_hash|machine|nonce|used`. Lo usa la respuesta 14.
    - Cuerpo de cada uno: `{"token":"<SHARED_TOKEN>","message":"<mensaje>"}`, JSON, «Parse response» activado y **«Follow all redirect» activado** (Apps Script responde con una redirección).
    - Cada uno tiene un manejador de errores *Resume*: si Google falla, la respuesta sale igual pero sin `rsa_sig`, y las activaciones de CipherVault no se afectan.
-   - Las respuestas agregan `"rsa_sig":"{{N.data.rsa_sig}}"` y conservan `sig`, para que las versiones anteriores sigan funcionando. CipherVault ignora el campo nuevo.
+   - Las respuestas agregan `"rsa_sig":"{{substring(replace(N.data.rsa_sig; "/[^A-Za-z0-9+\/=]/g"; emptystring); 0; 700)}}"` y conservan `sig`. El filtro es obligatorio: si Google devuelve una página de error en vez de JSON, Make metería el HTML completo y la respuesta dejaría de ser JSON para todos (pasó el 5 de diciembre), para que las versiones anteriores sigan funcionando. CipherVault ignora el campo nuevo.
    - Si cambias la URL del script o el token, actualízalos en los tres módulos.
 
-4. **Probar sin publicar.** Agrega a tu `.env` la línea de `claves_licencia/publica_para_env.txt`:
-
-   ```
-   FILESYNC_PRO_LICENSE_PUBLIC_KEY=-----BEGIN PUBLIC KEY-----\nMIIB...\n-----END PUBLIC KEY-----
-   ```
-
-   Debe quedar en **una sola línea** (si pegas `publica.pem`, que tiene varias, el `.env` solo lee la primera). Corre la app desde el código con el entorno del proyecto (`.\.venv313\Scripts\python.exe Organizador.py`) y usa «Verificar licencia» con un código de prueba. Si Make no devuelve `rsa_sig`, la app dirá que la respuesta no pudo verificarse: revisa el paso 3.
+4. **Probar sin publicar.** Ejecuta `.\.venv313\Scripts\python.exe tools\diagnostico_licencia.py`: si la clave del `.env` falta o está mal, te muestra la línea exacta que debes poner (solo el Base64 de la clave, en una sola línea y sin `\n`; es la forma más segura de copiarla). Vuelve a ejecutarlo: debe decir «Firma RSA (rsa_sig) con la clave de .env: VÁLIDA».
+   - `--apps-script <URL /exec>` prueba solo el servidor de Google, con el token de `claves_licencia/token_compartido.txt`.
+   - Luego abre la app (`.\.venv313\Scripts\python.exe Organizador.py`) y usa «Probar demo gratis» o «Verificar licencia».
 
 5. **Publicar.** Compila con `build.ps1` (y agrega la misma clave a `FILESYNC_PRO_RUNTIME_CONFIG` en los secretos de GitHub para el build de Mac). Cuando todos tus clientes tengan esta versión, cambia `FILESYNC_PRO_LICENSE_SIGNING_SECRET` en Make y en el `.env`: el secreto viejo, que ya circuló dentro de ejecutables anteriores, deja de servir.
 

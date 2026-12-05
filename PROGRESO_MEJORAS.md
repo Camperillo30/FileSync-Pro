@@ -126,4 +126,4 @@ Regla de este registro: una mejora solo se marca como **Verificada** cuando una 
 - **Capturas del README:** hay que tomarlas en Windows para que se vean con las fuentes reales.
 - **Limpiar el `.env` (B21):** no lo modifiqué porque guarda secretos. Puedes borrar a mano `FILESYNC_PRO_OWNER_HOSTNAMES`, `FILESYNC_PRO_OWNER_DEVICE_IDS`, `FILESYNC_PRO_DEV_DEVICE_IDS` y, si ya no lo usas en ningún proyecto, `WOMPI_EVENTS_SECRET`.
 - **Mover las licencias a `filesync_core`:** siguiente paso del refactor; no es urgente.
-- **Sitio web (`docs/index.html`):** sigue diciendo v3.2.0 a propósito, hasta que publiques la 3.3.0.
+- **Sitio web (`docs/index.html`):** actualizado a v3.3.0 el 5 de diciembre, junto con la publicación de la versión.

@@ -96,8 +96,12 @@ if ([string]::IsNullOrWhiteSpace($embeddedDesktopConfig.FILESYNC_PRO_LICENSE_SIG
 }
 
 $publicKeyValue = [string]$embeddedDesktopConfig.FILESYNC_PRO_LICENSE_PUBLIC_KEY
-if (-not [string]::IsNullOrWhiteSpace($publicKeyValue) -and ($publicKeyValue -notmatch "BEGIN PUBLIC KEY" -or $publicKeyValue -notmatch "END PUBLIC KEY")) {
-    throw "FILESYNC_PRO_LICENSE_PUBLIC_KEY esta incompleta en tu .env: debe ir en UNA sola linea con BEGIN y END (copia claves_licencia\publica_para_env.txt)."
+if (-not [string]::IsNullOrWhiteSpace($publicKeyValue)) {
+    $conBloque = ($publicKeyValue -match "BEGIN PUBLIC KEY") -and ($publicKeyValue -match "END PUBLIC KEY")
+    $soloBase64 = $publicKeyValue.Trim() -match "^[A-Za-z0-9+/=]{300,}$"
+    if (-not ($conBloque -or $soloBase64)) {
+        throw "FILESYNC_PRO_LICENSE_PUBLIC_KEY no es valida en tu .env. Ejecuta: python tools\diagnostico_licencia.py (te muestra la linea correcta)."
+    }
 }
 
 $embeddedDesktopConfig | ConvertTo-Json -Depth 6 | Set-Content $desktopConfigPath -Encoding UTF8

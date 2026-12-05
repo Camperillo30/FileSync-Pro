@@ -92,6 +92,8 @@ jobs:
           $env:FILESYNC_PRO_LICENSE_REDEEM_URL = $cfg.FILESYNC_PRO_LICENSE_REDEEM_URL
           $env:FILESYNC_PRO_LICENSE_SIGNING_SECRET = $cfg.FILESYNC_PRO_LICENSE_SIGNING_SECRET
           if ($cfg.FILESYNC_PRO_DEFAULT_PLAN_CODE) { $env:FILESYNC_PRO_DEFAULT_PLAN_CODE = $cfg.FILESYNC_PRO_DEFAULT_PLAN_CODE }
+          # Clave PUBLICA RSA (opcional, docs/LICENCIAS_RSA.md): sin esta línea el .exe saldría sin firma RSA.
+          if ($cfg.FILESYNC_PRO_LICENSE_PUBLIC_KEY) { $env:FILESYNC_PRO_LICENSE_PUBLIC_KEY = $cfg.FILESYNC_PRO_LICENSE_PUBLIC_KEY }
           $env:WOMPI_SUBSCRIPTION_LINK_MAP = ($cfg.WOMPI_SUBSCRIPTION_LINK_MAP | ConvertTo-Json -Compress)
           # El entorno que usa build.ps1, creado con el Python 3.13 de setup-python.
           python -m venv .venv313

@@ -1,0 +1,174 @@
+"""Diagnóstico del servicio de licencias (herramienta de desarrollo).
+
+Pide a Make el estado de la demo de ESTE equipo, igual que el botón
+«Probar demo gratis», y muestra la respuesta tal como llega, sin ocultar
+errores. Sirve para saber si falla la conexión, el JSON, la firma de siempre
+(`sig`) o la firma RSA (`rsa_sig`).
+
+Uso, en la carpeta del proyecto:
+    .\\.venv313\\Scripts\\python.exe tools\\diagnostico_licencia.py
+    .\\.venv313\\Scripts\\python.exe tools\\diagnostico_licencia.py --apps-script <URL /exec>
+
+Con --apps-script prueba directamente el servidor de firmas de Google con el
+token de claves_licencia/token_compartido.txt (no lo imprime).
+
+No cambia nada en este equipo. En Make cuesta las operaciones de una consulta
+normal. Si este equipo nunca pidió la demo, la registra (como el botón).
+No imprime la URL del webhook ni el secreto.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import uuid
+from pathlib import Path
+from urllib import error, request
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+import Organizador as O  # noqa: E402
+
+
+def revisar_clave_publica() -> None:
+    """Explica por qué la clave del .env no es válida (la clave pública no es secreta)."""
+    import re
+
+    valor = O.LICENSE_PUBLIC_KEY
+    if not valor:
+        return
+    cuerpo = re.sub(r"-----(BEGIN|END) PUBLIC KEY-----", "", valor.strip().strip("\"'"))
+    raros = sorted({c for c in cuerpo if not (c.isalnum() or c in "+/=" or c.isspace())})
+    print(f"  Largo del valor en el .env: {len(valor)} caracteres (con \\n, la correcta tiene unos 458).")
+    if raros:
+        print(f"  Caracteres que no deberían estar: {raros!r}")
+    archivo = ROOT / "claves_licencia" / "publica.pem"
+    if archivo.exists():
+        correcta = O.load_public_key_pem(archivo.read_text(encoding="utf-8"))
+        try:
+            igual = O.load_public_key_pem(valor) == correcta
+        except Exception:  # noqa: BLE001 - solo es un diagnóstico
+            igual = False
+        print(f"  ¿Coincide con claves_licencia/publica.pem?: {'sí' if igual else 'NO'}")
+        if not igual:
+            texto = archivo.read_text(encoding="utf-8")
+            cuerpo_ok = "".join(linea.strip() for linea in texto.splitlines() if "-----" not in linea)
+            if valor.count("\\") == 0 and valor.count("n") > cuerpo_ok.count("n"):
+                print("  Parece que se perdieron las barras de los \\n al copiar la clave.")
+            print("\n  Reemplaza en tu .env la línea de la clave por esta (una sola línea, sin \\n):")
+            print(f"  FILESYNC_PRO_LICENSE_PUBLIC_KEY={cuerpo_ok}\n")
+
+
+def probar_apps_script(url: str) -> int:
+    """Llama al servidor de firmas como lo hace Make y comprueba la firma."""
+    import re
+
+    token_file = ROOT / "claves_licencia" / "token_compartido.txt"
+    if not token_file.exists():
+        print("No encuentro claves_licencia/token_compartido.txt")
+        return 1
+    token = token_file.read_text(encoding="utf-8").strip()
+    mensaje = "diagnostico|filesync"
+    body = json.dumps({"token": token, "message": mensaje}).encode()
+    req = request.Request(url.strip(), data=body, method="POST", headers={"Content-Type": "application/json"})
+    print("Llamando al Apps Script...")
+    try:
+        with request.urlopen(req, timeout=30) as resp:  # nosec B310 - URL que da el desarrollador
+            final_url = resp.geturl()
+            ctype = resp.headers.get("Content-Type", "")
+            raw = resp.read().decode("utf-8", errors="replace")
+            status = resp.status
+    except error.HTTPError as exc:
+        texto = exc.read().decode("utf-8", errors="replace")
+        titulo = re.search(r"<title>(.*?)</title>", texto, re.S | re.I)
+        print(f"ERROR HTTP {exc.code}. Título de la página: {titulo.group(1).strip() if titulo else '(sin título)'}")
+        return 1
+    except (error.URLError, OSError) as exc:
+        print(f"ERROR DE CONEXIÓN: {exc!r}")
+        return 1
+    dominio = re.sub(r"^https?://([^/]+).*$", r"\1", final_url)
+    print(f"Código HTTP: {status} | Content-Type: {ctype} | terminó en: {dominio} | {len(raw)} bytes")
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        titulo = re.search(r"<title>(.*?)</title>", raw, re.S | re.I)
+        print(f"Google devolvió una PÁGINA, no JSON. Título: {titulo.group(1).strip() if titulo else '(sin título)'}")
+        texto = re.sub(r"<script.*?</script>|<style.*?</style>|<[^>]+>", " ", raw, flags=re.S | re.I)
+        print("Texto visible de la página:", " ".join(texto.split())[:400])
+        return 1
+    print(f"Respuesta JSON: ok={data.get('ok')!r} error={data.get('error')!r}")
+    firma = str(data.get("rsa_sig", ""))
+    archivo = ROOT / "claves_licencia" / "publica.pem"
+    if firma and archivo.exists():
+        clave = O.load_public_key_pem(archivo.read_text(encoding="utf-8"))
+        valida = O.verify_pkcs1_sha256(clave, mensaje.encode(), firma)
+        print(f"Firma RSA con claves_licencia/publica.pem: {'VÁLIDA' if valida else 'NO coincide (¿PRIVATE_KEY de otro par?)'}")
+    return 0 if data.get("ok") else 1
+
+
+def main() -> int:
+    if len(sys.argv) >= 3 and sys.argv[1] == "--apps-script":
+        return probar_apps_script(sys.argv[2])
+    cliente = O.MakeCodeLicenseClient(
+        O.LICENSE_REDEEM_URL, O.LICENSE_SIGNING_SECRET, public_key_pem=O.LICENSE_PUBLIC_KEY
+    )
+    print(f"URL de licencias configurada: {'sí' if cliente.redeem_url else 'NO'}")
+    print(f"Secreto de firma configurado: {'sí' if cliente.signing_secret else 'NO'}")
+    if cliente.public_key_error:
+        print(f"Clave pública: NO VÁLIDA ({cliente.public_key_error})")
+        revisar_clave_publica()
+    else:
+        print(f"Clave pública RSA: {'sí' if cliente.public_key else 'no (se usa solo sig)'}")
+    if not cliente.redeem_url:
+        return 1
+
+    machine = O.LicenseManager.get_demo_device_id()
+    key = f"{cliente.DEMO_KEY_PREFIX}{machine}"
+    nonce = uuid.uuid4().hex
+    body = json.dumps({"v": 1, "action": "demo", "code_hash": key, "machine": machine, "nonce": nonce}).encode()
+    req = request.Request(
+        cliente.redeem_url, data=body, method="POST",
+        headers={"User-Agent": "FileSync-Pro/3", "Content-Type": "application/json"},
+    )
+    print("\nEnviando consulta de demo...")
+    try:
+        with request.urlopen(req, timeout=30) as resp:  # nosec B310 - URL https validada por el cliente
+            status = resp.status
+            ctype = resp.headers.get("Content-Type", "")
+            raw = resp.read()
+    except error.HTTPError as exc:
+        print(f"ERROR HTTP {exc.code}: {exc.read()[:500]!r}")
+        return 1
+    except (error.URLError, OSError) as exc:
+        print(f"ERROR DE CONEXIÓN: {exc!r}")
+        return 1
+
+    print(f"Código HTTP: {status} | Content-Type: {ctype} | {len(raw)} bytes")
+    texto = raw.decode("utf-8", errors="replace")
+    print(f"Respuesta (primeros 600 caracteres):\n{texto[:600]}\n")
+    try:
+        data = json.loads(texto)
+    except ValueError as exc:
+        print(f"La respuesta NO es JSON válido: {exc}")
+        return 1
+    estado = str(data.get("demo", ""))
+    print(f"ok={data.get('ok')!r}  demo={estado!r}")
+    partes = [key, machine, nonce, estado]
+    rsa = str(data.get("rsa_sig", ""))
+    print(f"rsa_sig: {'vacío' if not rsa else f'{len(rsa)} caracteres'}")
+    if cliente.signing_secret:
+        sin_rsa = O.MakeCodeLicenseClient(O.LICENSE_REDEEM_URL, O.LICENSE_SIGNING_SECRET)
+        print(f"Firma de siempre (sig): {'VÁLIDA' if sin_rsa._check_signature(partes, data) else 'NO coincide'}")
+    clave, origen = cliente.public_key, ".env"
+    archivo = ROOT / "claves_licencia" / "publica.pem"
+    if clave is None and archivo.exists():
+        clave, origen = O.load_public_key_pem(archivo.read_text(encoding="utf-8")), "claves_licencia/publica.pem"
+    if clave is not None:
+        ok_rsa = O.verify_pkcs1_sha256(clave, "|".join(partes).encode(), rsa)
+        print(f"Firma RSA (rsa_sig) con la clave de {origen}: {'VÁLIDA' if ok_rsa else 'NO coincide'}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
