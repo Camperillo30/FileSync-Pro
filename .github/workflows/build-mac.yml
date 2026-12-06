@@ -60,7 +60,7 @@
                 print("desktop_runtime_config.json generado con", len(config), "claves; el secreto mide", len(config["FILESYNC_PRO_LICENSE_SIGNING_SECRET"]), "caracteres")
                 PY
 
-            - uses: actions/setup-python@v5
+            - uses: actions/setup-python@v7
               with:
                 python-version: "3.13"
 
