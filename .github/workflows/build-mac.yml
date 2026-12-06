@@ -25,7 +25,7 @@
           runs-on: ${{ matrix.runner }}
           timeout-minutes: 30
           steps:
-            - uses: actions/checkout@v4
+            - uses: actions/checkout@v7
 
             # desktop_runtime_config.json no se versiona (lleva la URL y el secreto de licencias).
             # Se arma aquí con el secret FILESYNC_PRO_RUNTIME_CONFIG (Settings > Secrets and variables > Actions),
