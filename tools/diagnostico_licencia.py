@@ -13,9 +13,9 @@ Uso, en la carpeta del proyecto:
 
 Con --apps-script prueba directamente el servidor de firmas de Google con el
 token de claves_licencia/token_compartido.txt (no lo imprime).
-Con --secreto-github arma el valor del secret FILESYNC_PRO_RUNTIME_CONFIG
-(desktop_runtime_config.json + la clave pública correcta) y lo deja en el
-portapapeles, sin mostrarlo ni guardarlo en otro archivo.
+Con --secreto-github corrige la clave pública dentro de
+desktop_runtime_config.json y lo abre en el Bloc de notas para copiarlo
+completo al secret FILESYNC_PRO_RUNTIME_CONFIG de GitHub.
 
 No cambia nada en este equipo. En Make cuesta las operaciones de una consulta
 normal. Si este equipo nunca pidió la demo, la registra (como el botón).
@@ -113,7 +113,7 @@ def probar_apps_script(url: str) -> int:
 
 
 def secreto_github() -> int:
-    """Copia al portapapeles el JSON del secret con la clave pública sacada de publica.pem."""
+    """Deja desktop_runtime_config.json listo para el secret, con la clave de publica.pem."""
     archivo_clave = ROOT / "claves_licencia" / "publica.pem"
     archivo_config = ROOT / "desktop_runtime_config.json"
     for archivo in (archivo_clave, archivo_config):
@@ -133,24 +133,27 @@ def secreto_github() -> int:
     # Misma validación que hace GitHub Actions antes de compilar.
     O.load_public_key_pem(json.loads(valor)["FILESYNC_PRO_LICENSE_PUBLIC_KEY"])
 
-    import tkinter as tk
-
-    raiz = tk.Tk()
-    raiz.withdraw()
-    raiz.clipboard_clear()
-    raiz.clipboard_append(valor)
-    raiz.update()
-    print(f"Listo: el valor del secret ({len(config)} claves, con la clave pública correcta) está en el portapapeles.")
-    print("1. GitHub > Settings > Secrets and variables > Actions > FILESYNC_PRO_RUNTIME_CONFIG > Update")
-    print("2. Borra todo el contenido del cuadro, pega (Ctrl+V) y guarda (Update secret).")
+    # Se corrige solo la clave pública dentro de desktop_runtime_config.json (el
+    # archivo que build.ps1 genera y que git ignora) y se abre en el Bloc de notas:
+    # así se ve exactamente lo que se copia a GitHub.
+    original = json.loads(archivo_config.read_text(encoding="utf-8-sig"))
+    if original.get("FILESYNC_PRO_LICENSE_PUBLIC_KEY") != cuerpo:
+        archivo_config.write_text(valor + "\n", encoding="utf-8")
+        print("Corregí la clave pública dentro de desktop_runtime_config.json (lo demás no cambió).")
+    print(f"desktop_runtime_config.json está listo: {len(config)} claves, empieza con {{ y termina con }}.")
+    print("\n1. Se abrirá en el Bloc de notas: Ctrl+A y luego Ctrl+C (copia TODO, desde la { hasta la }).")
+    print("2. GitHub > Settings > Secrets and variables > Actions > FILESYNC_PRO_RUNTIME_CONFIG > Update")
+    print("3. Borra lo que haya en el cuadro, pega (Ctrl+V) y presiona «Update secret».")
+    print("   El valor pegado debe empezar con {  — si empieza con MIIB es solo la clave y no sirve.")
     if O.LICENSE_PUBLIC_KEY.strip() != cuerpo:
         print("\nAviso: la clave de tu .env no es igual. Cambia su línea por:")
         print(f"FILESYNC_PRO_LICENSE_PUBLIC_KEY={cuerpo}")
-    try:
-        input("\nCuando hayas pegado el secret en GitHub, presiona Enter para cerrar...")
-    except EOFError:
-        pass
-    raiz.destroy()
+    if sys.platform == "win32":
+        import subprocess
+
+        subprocess.Popen(["notepad.exe", str(archivo_config)])  # nosec B603 B607 - archivo propio del proyecto
+    else:
+        print(f"\nAbre {archivo_config} y copia todo su contenido.")
     return 0
 
 
