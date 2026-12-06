@@ -144,7 +144,7 @@
                 grep -q "Contents/Frameworks/tesseract/tesseract" "$RUNNER_TEMP/ocr.txt"
                 codesign --verify --deep --strict "$RUNNER_TEMP/otra ubicacion/FileSync Pro.app"
 
-            - uses: actions/upload-artifact@v4
+            - uses: actions/upload-artifact@v7
               with:
                 name: FileSync-Pro-macOS-${{ matrix.arch }}
                 path: |

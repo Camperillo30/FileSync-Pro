@@ -128,7 +128,7 @@ jobs:
           if (Test-Path $installed) { throw "La desinstalacion no quito la app." }
           Write-Host "Instalar y desinstalar: OK"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: FileSync-Pro-Windows
           path: dist/FileSync-Pro-Setup.exe
