@@ -2,6 +2,7 @@
 
 ## Sin publicar
 
+- Licencias: con la clave pública RSA configurada, los ejecutables ya no incluyen el secreto compartido de Make (no se usaba y quien lo extrajera no ganaba nada, pero es mejor que no viaje). Plan para retirarlo del todo en `docs/LICENCIAS_RSA.md`.
 - Código: las licencias (`LicenseManager`, `MakeCodeLicenseClient`, demo y modo desarrollador) pasan a `filesync_core/licencias.py`. `Organizador.py` baja de 6.126 a unas 5.000 líneas y las reexporta, así que nada cambia para el usuario. 161 pruebas.
 
 ## 3.3.0 (5 de diciembre de 2026)

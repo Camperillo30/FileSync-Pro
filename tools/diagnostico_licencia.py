@@ -125,11 +125,13 @@ def secreto_github() -> int:
     cuerpo = "".join(linea.strip() for linea in texto.splitlines() if "-----" not in linea)
     load_public_key_pem(cuerpo)  # falla aquí si publica.pem estuviera dañado
     config = json.loads(archivo_config.read_text(encoding="utf-8-sig"))
-    faltan = [k for k in ("FILESYNC_PRO_LICENSE_REDEEM_URL", "FILESYNC_PRO_LICENSE_SIGNING_SECRET", "WOMPI_SUBSCRIPTION_LINK_MAP") if not config.get(k)]
+    faltan = [k for k in ("FILESYNC_PRO_LICENSE_REDEEM_URL", "WOMPI_SUBSCRIPTION_LINK_MAP") if not config.get(k)]
     if faltan:
         print("A desktop_runtime_config.json le faltan: " + ", ".join(faltan) + ". Ejecuta .\\build.ps1 para regenerarlo.")
         return 1
     config["FILESYNC_PRO_LICENSE_PUBLIC_KEY"] = cuerpo
+    # Con firma RSA, el secreto compartido de Make ya no hace falta en el build.
+    config.pop("FILESYNC_PRO_LICENSE_SIGNING_SECRET", None)
     valor = json.dumps(config, indent=4, ensure_ascii=False)
     # Misma validación que hace GitHub Actions antes de compilar.
     load_public_key_pem(json.loads(valor)["FILESYNC_PRO_LICENSE_PUBLIC_KEY"])
@@ -138,9 +140,9 @@ def secreto_github() -> int:
     # archivo que build.ps1 genera y que git ignora) y se abre en el Bloc de notas:
     # así se ve exactamente lo que se copia a GitHub.
     original = json.loads(archivo_config.read_text(encoding="utf-8-sig"))
-    if original.get("FILESYNC_PRO_LICENSE_PUBLIC_KEY") != cuerpo:
+    if original != config:
         archivo_config.write_text(valor + "\n", encoding="utf-8")
-        print("Corregí la clave pública dentro de desktop_runtime_config.json (lo demás no cambió).")
+        print("Actualicé desktop_runtime_config.json: clave pública correcta y sin el secreto compartido (ya no hace falta).")
     print(f"desktop_runtime_config.json está listo: {len(config)} claves, empieza con {{ y termina con }}.")
     print("\n1. Se abrirá en el Bloc de notas: Ctrl+A y luego Ctrl+C (copia TODO, desde la { hasta la }).")
     print("2. GitHub > Settings > Secrets and variables > Actions > FILESYNC_PRO_RUNTIME_CONFIG > Update")

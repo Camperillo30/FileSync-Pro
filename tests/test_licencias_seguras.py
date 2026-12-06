@@ -165,6 +165,14 @@ def test_con_clave_publica_la_firma_rsa_activa_la_licencia(O, llaves):
         assert manager.is_feature_unlocked()
 
 
+def test_con_clave_publica_no_hace_falta_el_secreto(O, llaves):
+    # Los builds con firma RSA ya no llevan el secreto compartido de Make.
+    privada, pem = llaves
+    with ServidorFalso(privada) as make:
+        manager = _activar(O, O.MakeCodeLicenseClient(make.url, "", public_key_pem=pem))
+        assert manager.is_feature_unlocked()
+
+
 def test_con_clave_publica_no_basta_el_secreto(O, llaves):
     privada, pem = llaves
     with ServidorFalso(privada, con_rsa=False) as make:

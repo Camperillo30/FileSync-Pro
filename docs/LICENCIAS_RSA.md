@@ -42,7 +42,18 @@ Hoy Make firma cada respuesta con un secreto que también viaja dentro del ejecu
    - `--apps-script <URL /exec>` prueba solo el servidor de Google, con el token de `claves_licencia/token_compartido.txt`.
    - Luego abre la app (`.\.venv313\Scripts\python.exe Organizador.py`) y usa «Probar demo gratis» o «Verificar licencia».
 
-5. **Publicar.** Compila con `build.ps1` (y agrega la misma clave a `FILESYNC_PRO_RUNTIME_CONFIG` en los secretos de GitHub para el build de Mac). Cuando todos tus clientes tengan esta versión, cambia `FILESYNC_PRO_LICENSE_SIGNING_SECRET` en Make y en el `.env`: el secreto viejo, que ya circuló dentro de ejecutables anteriores, deja de servir.
+5. **Publicar.** Ejecuta `tools\diagnostico_licencia.py --secreto-github` y pega el archivo que abre en el secret `FILESYNC_PRO_RUNTIME_CONFIG` de GitHub. Luego crea la etiqueta de la versión.
+
+## Retirar el secreto compartido de Make
+
+Con la clave pública, la app solo acepta `rsa_sig`; el secreto compartido (`FILESYNC_PRO_LICENSE_SIGNING_SECRET`) ya no la protege. **Cambiarlo no sirve**: las versiones viejas lo llevan dentro y lo seguirían aceptando con un servidor falso, y además dejarían de activar con el Make real. Lo correcto es dejar de usarlo:
+
+1. **Desde la versión 3.3.1** (ya en el código): `build.ps1`, el build de Mac y `--secreto-github` no meten el secreto en la app cuando hay clave pública. La 3.3.0 todavía lo lleva, aunque no lo usa.
+2. **Cuando ningún cliente use la 3.2 o anteriores** (la 3.2 no avisa de versiones nuevas: escríbeles), y **CipherVault use su firma Ed25519** (`CIPHERVAULT_LICENSE_PUBKEY` configurada en sus builds):
+   - En Make, quita `"sig":"{{sha256(...)}}"` de las respuestas 8, 9, 13 y 14 (las demás no lo tienen). Deja `rsa_sig`.
+   - Borra `FILESYNC_PRO_LICENSE_SIGNING_SECRET` del `.env` de FileSync y `CIPHERVAULT_ACTIVATION_SECRET` del de CipherVault, si lo tiene.
+   - Ejecuta `tools\diagnostico_licencia.py`: debe decir «Firma RSA (rsa_sig) con la clave de .env: VÁLIDA».
+3. Desde ese momento no queda ningún secreto compartido: la única llave que puede firmar es la privada, guardada en Apps Script.
 
 ## Qué pasa con las licencias activadas antes de la 3.3
 
