@@ -9,8 +9,13 @@ Uso, en la carpeta del proyecto:
     .\\.venv313\\Scripts\\python.exe tools\\diagnostico_licencia.py
     .\\.venv313\\Scripts\\python.exe tools\\diagnostico_licencia.py --apps-script <URL /exec>
 
+    .\\.venv313\\Scripts\\python.exe tools\\diagnostico_licencia.py --secreto-github
+
 Con --apps-script prueba directamente el servidor de firmas de Google con el
 token de claves_licencia/token_compartido.txt (no lo imprime).
+Con --secreto-github arma el valor del secret FILESYNC_PRO_RUNTIME_CONFIG
+(desktop_runtime_config.json + la clave pública correcta) y lo deja en el
+portapapeles, sin mostrarlo ni guardarlo en otro archivo.
 
 No cambia nada en este equipo. En Make cuesta las operaciones de una consulta
 normal. Si este equipo nunca pidió la demo, la registra (como el botón).
@@ -107,7 +112,51 @@ def probar_apps_script(url: str) -> int:
     return 0 if data.get("ok") else 1
 
 
+def secreto_github() -> int:
+    """Copia al portapapeles el JSON del secret con la clave pública sacada de publica.pem."""
+    archivo_clave = ROOT / "claves_licencia" / "publica.pem"
+    archivo_config = ROOT / "desktop_runtime_config.json"
+    for archivo in (archivo_clave, archivo_config):
+        if not archivo.exists():
+            print(f"No encuentro {archivo.name}. Si es desktop_runtime_config.json, ejecuta antes .\\build.ps1 una vez.")
+            return 1
+    texto = archivo_clave.read_text(encoding="utf-8")
+    cuerpo = "".join(linea.strip() for linea in texto.splitlines() if "-----" not in linea)
+    O.load_public_key_pem(cuerpo)  # falla aquí si publica.pem estuviera dañado
+    config = json.loads(archivo_config.read_text(encoding="utf-8-sig"))
+    faltan = [k for k in ("FILESYNC_PRO_LICENSE_REDEEM_URL", "FILESYNC_PRO_LICENSE_SIGNING_SECRET", "WOMPI_SUBSCRIPTION_LINK_MAP") if not config.get(k)]
+    if faltan:
+        print("A desktop_runtime_config.json le faltan: " + ", ".join(faltan) + ". Ejecuta .\\build.ps1 para regenerarlo.")
+        return 1
+    config["FILESYNC_PRO_LICENSE_PUBLIC_KEY"] = cuerpo
+    valor = json.dumps(config, indent=4, ensure_ascii=False)
+    # Misma validación que hace GitHub Actions antes de compilar.
+    O.load_public_key_pem(json.loads(valor)["FILESYNC_PRO_LICENSE_PUBLIC_KEY"])
+
+    import tkinter as tk
+
+    raiz = tk.Tk()
+    raiz.withdraw()
+    raiz.clipboard_clear()
+    raiz.clipboard_append(valor)
+    raiz.update()
+    print(f"Listo: el valor del secret ({len(config)} claves, con la clave pública correcta) está en el portapapeles.")
+    print("1. GitHub > Settings > Secrets and variables > Actions > FILESYNC_PRO_RUNTIME_CONFIG > Update")
+    print("2. Borra todo el contenido del cuadro, pega (Ctrl+V) y guarda (Update secret).")
+    if O.LICENSE_PUBLIC_KEY.strip() != cuerpo:
+        print("\nAviso: la clave de tu .env no es igual. Cambia su línea por:")
+        print(f"FILESYNC_PRO_LICENSE_PUBLIC_KEY={cuerpo}")
+    try:
+        input("\nCuando hayas pegado el secret en GitHub, presiona Enter para cerrar...")
+    except EOFError:
+        pass
+    raiz.destroy()
+    return 0
+
+
 def main() -> int:
+    if len(sys.argv) >= 2 and sys.argv[1] == "--secreto-github":
+        return secreto_github()
     if len(sys.argv) >= 3 and sys.argv[1] == "--apps-script":
         return probar_apps_script(sys.argv[2])
     cliente = O.MakeCodeLicenseClient(
