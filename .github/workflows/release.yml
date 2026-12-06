@@ -40,6 +40,7 @@ jobs:
       - id: v
         env:
           INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           APP_VERSION="$(sed -n 's/^APP_VERSION *= *"\([^"]*\)".*/\1/p' Organizador.py | head -1)"
           if [ -z "$APP_VERSION" ]; then echo "::error::No se encontró APP_VERSION en Organizador.py"; exit 1; fi
@@ -54,6 +55,12 @@ jobs:
           else
             TAG="v$APP_VERSION"
             PRERELEASE="${INPUT_PRERELEASE:-true}"
+            # «Run workflow» con una versión ya publicada reemplazaría los instaladores
+            # que descargan los clientes (y la marcaría como prueba): se detiene.
+            if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              echo "::error::La versión $TAG ya está publicada. Sube APP_VERSION en Organizador.py antes de usar «Run workflow»."
+              exit 1
+            fi
           fi
           echo "Etiqueta: $TAG | pre-release: $PRERELEASE"
           {
