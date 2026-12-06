@@ -38,7 +38,7 @@ Regla de este registro: una mejora solo se marca como **Verificada** cuando una 
   - Problema nuevo encontrado y corregido: al deshacer una organización hecha copiando, cada duplicado se contaba como error.
   - Historial de las 5 últimas organizaciones (base para «deshacer cualquiera reciente»).
 - M2 terminado. 13 pruebas nuevas en `tests/test_licencias_seguras.py` con un servidor falso que firma con RSA de verdad (130 pruebas en total, todas en verde):
-  - B4: `filesync_core/rsa_verify.py` verifica firmas RSA sin bibliotecas nuevas. Con `FILESYNC_PRO_LICENSE_PUBLIC_KEY` configurada, la app exige la firma RSA y el secreto deja de bastar. Servidor en `server/firma_licencias.gs`, claves con `tools/generar_claves_licencia.py`, pasos en `docs/LICENCIAS_RSA.md`. **Pendiente de tu parte:** publicar el Apps Script y añadir un módulo HTTP en Make (no tengo acceso a tus cuentas y es un cambio en producción).
+  - B4: `filesync_core/rsa_verify.py` verifica firmas RSA sin bibliotecas nuevas. Con `FILESYNC_PRO_LICENSE_PUBLIC_KEY` configurada, la app exige la firma RSA y el secreto deja de bastar. Servidor en `server/firma_licencias.gs`, claves con `tools/generar_claves_licencia.py`, pasos en `docs/LICENCIAS_RSA.md`. **Activado el 5 de diciembre:** Apps Script publicado, módulos HTTP en Make con filtro de `rsa_sig`, y la 3.3.0 publicada con la clave pública.
   - B5: la licencia guardada necesita la respuesta firmada del servidor para este equipo; editar plan o fecha, o copiar `license.json` a otro equipo, la bloquea. Se detecta el reloj atrasado más de 24 h. El código del correo ya no se guarda (se guarda una credencial derivada).
   - B7: la revisión automática corre en segundo plano, solo al enfocar la ventana principal y como mucho cada 12 horas, falle o no.
 - M3 terminado. 8 pruebas nuevas en `tests/test_facturas_dian.py` (138 en total, todas en verde):
@@ -57,6 +57,7 @@ Regla de este registro: una mejora solo se marca como **Verificada** cuando una 
   - Nota honesta: la prueba de integración de organización falló una vez en la primera de 22 ejecuciones completas y no se volvió a reproducir. Le agregué un mensaje de diagnóstico detallado por si vuelve a pasar en el CI.
 - M5 terminado (148 pruebas en verde en 5 ejecuciones completas seguidas, sin avisos):
   - `Organizador.py` pasó de 6.675 a 5.677 líneas. Salieron a `filesync_core/`: `organizador.py` (reglas de organización), `extractor_facturas.py`, `recuperacion.py` (diario, reanudar, historial) y `almacenamiento.py`; y a un paquete nuevo `filesync_ui/`: `tema.py`, `dialogos.py` y `widgets.py`. `Organizador.py` los reexporta, así que nada que los importe desde allí se rompe.
+  - 5 de diciembre: las licencias (`LicenseManager`, `MakeCodeLicenseClient`, demo y modo desarrollador) pasaron a `filesync_core/licencias.py`; `Organizador.py` queda en unas 5.000 líneas. `tests/test_licencias_modulo.py` comprueba que el modo desarrollador se sigue leyendo del `.env`.
   - Las licencias (`LicenseManager`, `MakeCodeLicenseClient`) se quedan en `Organizador.py` por ahora: dependen de la configuración que se carga al iniciar y moverlas exige cambiar las pruebas de configuración embebida. Es el siguiente paso natural, sin urgencia.
   - B17: `datetime.utcnow()` reemplazado en todo el código y las pruebas (ya no hay avisos de obsolescencia).
   - B18: UPX desactivado en el `.exe`; `openpyxl` declarado en el `.spec`.
@@ -106,7 +107,7 @@ Regla de este registro: una mejora solo se marca como **Verificada** cuando una 
 | B20 Capturas nuevas del README | No | No | $0 (requiere tomar capturas en Windows) |
 | B21 Limpiar variables del `.env` | No | No | $0 (no toqué tu `.env` porque guarda secretos; ver pendientes) |
 | B22 CI en Windows y Linux, ruff, pip-audit, Dependabot | Sí | Sí en local; el CI correrá en tu próximo push | $0 |
-| Dividir `Organizador.py` en módulos | Sí, en parte | Sí | $0 |
+| Dividir `Organizador.py` en módulos | Sí | Sí | $0 |
 | Factura electrónica DIAN | Sí | Sí | $0 |
 | Dígito de verificación del NIT | Sí | Sí | $0 |
 | Vista previa | Sí | Sí | $0 |
@@ -125,5 +126,4 @@ Regla de este registro: una mejora solo se marca como **Verificada** cuando una 
 - **Compilar y probar el `.exe` y el `.dmg`:** aquí no hay Windows ni Mac. El CI de GitHub corre las pruebas en Windows en el próximo push; el instalador hay que generarlo con `build.ps1`.
 - **Capturas del README:** hay que tomarlas en Windows para que se vean con las fuentes reales.
 - **Limpiar el `.env` (B21):** no lo modifiqué porque guarda secretos. Puedes borrar a mano `FILESYNC_PRO_OWNER_HOSTNAMES`, `FILESYNC_PRO_OWNER_DEVICE_IDS`, `FILESYNC_PRO_DEV_DEVICE_IDS` y, si ya no lo usas en ningún proyecto, `WOMPI_EVENTS_SECRET`.
-- **Mover las licencias a `filesync_core`:** siguiente paso del refactor; no es urgente.
 - **Sitio web (`docs/index.html`):** actualizado a v3.3.0 el 5 de diciembre, junto con la publicación de la versión.

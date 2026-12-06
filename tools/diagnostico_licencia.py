@@ -34,6 +34,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import Organizador as O  # noqa: E402
+from filesync_core.rsa_verify import load_public_key_pem, verify_pkcs1_sha256  # noqa: E402
 
 
 def revisar_clave_publica() -> None:
@@ -50,9 +51,9 @@ def revisar_clave_publica() -> None:
         print(f"  Caracteres que no deberían estar: {raros!r}")
     archivo = ROOT / "claves_licencia" / "publica.pem"
     if archivo.exists():
-        correcta = O.load_public_key_pem(archivo.read_text(encoding="utf-8"))
+        correcta = load_public_key_pem(archivo.read_text(encoding="utf-8"))
         try:
-            igual = O.load_public_key_pem(valor) == correcta
+            igual = load_public_key_pem(valor) == correcta
         except Exception:  # noqa: BLE001 - solo es un diagnóstico
             igual = False
         print(f"  ¿Coincide con claves_licencia/publica.pem?: {'sí' if igual else 'NO'}")
@@ -106,8 +107,8 @@ def probar_apps_script(url: str) -> int:
     firma = str(data.get("rsa_sig", ""))
     archivo = ROOT / "claves_licencia" / "publica.pem"
     if firma and archivo.exists():
-        clave = O.load_public_key_pem(archivo.read_text(encoding="utf-8"))
-        valida = O.verify_pkcs1_sha256(clave, mensaje.encode(), firma)
+        clave = load_public_key_pem(archivo.read_text(encoding="utf-8"))
+        valida = verify_pkcs1_sha256(clave, mensaje.encode(), firma)
         print(f"Firma RSA con claves_licencia/publica.pem: {'VÁLIDA' if valida else 'NO coincide (¿PRIVATE_KEY de otro par?)'}")
     return 0 if data.get("ok") else 1
 
@@ -122,7 +123,7 @@ def secreto_github() -> int:
             return 1
     texto = archivo_clave.read_text(encoding="utf-8")
     cuerpo = "".join(linea.strip() for linea in texto.splitlines() if "-----" not in linea)
-    O.load_public_key_pem(cuerpo)  # falla aquí si publica.pem estuviera dañado
+    load_public_key_pem(cuerpo)  # falla aquí si publica.pem estuviera dañado
     config = json.loads(archivo_config.read_text(encoding="utf-8-sig"))
     faltan = [k for k in ("FILESYNC_PRO_LICENSE_REDEEM_URL", "FILESYNC_PRO_LICENSE_SIGNING_SECRET", "WOMPI_SUBSCRIPTION_LINK_MAP") if not config.get(k)]
     if faltan:
@@ -131,7 +132,7 @@ def secreto_github() -> int:
     config["FILESYNC_PRO_LICENSE_PUBLIC_KEY"] = cuerpo
     valor = json.dumps(config, indent=4, ensure_ascii=False)
     # Misma validación que hace GitHub Actions antes de compilar.
-    O.load_public_key_pem(json.loads(valor)["FILESYNC_PRO_LICENSE_PUBLIC_KEY"])
+    load_public_key_pem(json.loads(valor)["FILESYNC_PRO_LICENSE_PUBLIC_KEY"])
 
     # Se corrige solo la clave pública dentro de desktop_runtime_config.json (el
     # archivo que build.ps1 genera y que git ignora) y se abre en el Bloc de notas:
@@ -215,9 +216,9 @@ def main() -> int:
     clave, origen = cliente.public_key, ".env"
     archivo = ROOT / "claves_licencia" / "publica.pem"
     if clave is None and archivo.exists():
-        clave, origen = O.load_public_key_pem(archivo.read_text(encoding="utf-8")), "claves_licencia/publica.pem"
+        clave, origen = load_public_key_pem(archivo.read_text(encoding="utf-8")), "claves_licencia/publica.pem"
     if clave is not None:
-        ok_rsa = O.verify_pkcs1_sha256(clave, "|".join(partes).encode(), rsa)
+        ok_rsa = verify_pkcs1_sha256(clave, "|".join(partes).encode(), rsa)
         print(f"Firma RSA (rsa_sig) con la clave de {origen}: {'VÁLIDA' if ok_rsa else 'NO coincide'}")
     return 0
 

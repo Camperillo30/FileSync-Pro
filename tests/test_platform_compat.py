@@ -157,27 +157,29 @@ def test_find_tesseract_cmd() -> None:
 def test_device_id_is_stable_on_mac_and_unchanged_elsewhere(monkeypatch: pytest.MonkeyPatch) -> None:
     pytest.importorskip("tkinter")
     import Organizador
+    from filesync_core import licencias
 
     manager = Organizador.LicenseManager
+    assert manager is licencias.LicenseManager  # Organizador la reexporta
     # Windows/otros: la fórmula original no cambia (no se invalidan licencias ya activadas).
-    monkeypatch.setattr(Organizador, "IS_MAC", False)
-    monkeypatch.setattr(Organizador.platform, "system", lambda: "Windows")
-    monkeypatch.setattr(Organizador.platform, "node", lambda: "PC-DE-SANTY")
-    monkeypatch.setattr(Organizador.uuid, "getnode", lambda: 123456789)
+    monkeypatch.setattr(licencias, "IS_MAC", False)
+    monkeypatch.setattr(licencias.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(licencias.platform, "node", lambda: "PC-DE-SANTY")
+    monkeypatch.setattr(licencias.uuid, "getnode", lambda: 123456789)
     esperado = hashlib.sha256(b"Windows|PC-DE-SANTY|123456789").hexdigest()
     assert manager.get_device_id() == esperado
 
     # macOS: el id depende del UUID de hardware, no del nombre de red ni de la MAC.
-    monkeypatch.setattr(Organizador, "IS_MAC", True)
-    monkeypatch.setattr(Organizador, "mac_hardware_uuid", lambda: "8F14E45F-CEEA-467A-9575-0FF0E2B4A1C9")
-    monkeypatch.setattr(Organizador.platform, "system", lambda: "Darwin")
-    monkeypatch.setattr(Organizador.platform, "node", lambda: "MacBook-Air.local")
+    monkeypatch.setattr(licencias, "IS_MAC", True)
+    monkeypatch.setattr(licencias, "mac_hardware_uuid", lambda: "8F14E45F-CEEA-467A-9575-0FF0E2B4A1C9")
+    monkeypatch.setattr(licencias.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(licencias.platform, "node", lambda: "MacBook-Air.local")
     id_casa = manager.get_device_id()
-    monkeypatch.setattr(Organizador.platform, "node", lambda: "192-168-1-23.dynamic.cafe.net")
-    monkeypatch.setattr(Organizador.uuid, "getnode", lambda: 987654321)
+    monkeypatch.setattr(licencias.platform, "node", lambda: "192-168-1-23.dynamic.cafe.net")
+    monkeypatch.setattr(licencias.uuid, "getnode", lambda: 987654321)
     assert manager.get_device_id() == id_casa
     # Si no se puede leer el UUID, se cae a la fórmula original en vez de fallar.
-    monkeypatch.setattr(Organizador, "mac_hardware_uuid", lambda: "")
+    monkeypatch.setattr(licencias, "mac_hardware_uuid", lambda: "")
     assert manager.get_device_id() != id_casa
 
 

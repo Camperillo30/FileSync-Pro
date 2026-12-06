@@ -11,6 +11,7 @@ Paquete con la lógica "de bajo nivel" reutilizable por la app de escritorio
 - `extractor_facturas.py` y `facturas.py`: lectura de facturas (OCR, PDF, XML DIAN),
   NIT y exportación segura a CSV/Excel.
 - `journal.py` y `recuperacion.py`: diario de cada organización, reanudar, deshacer e historial.
+- `licencias.py`: licencia local, demo, modo desarrollador y canje de códigos con Make.
 - `rsa_verify.py`: verificación de firmas RSA de licencias, sin dependencias.
 - `almacenamiento.py`: carpeta de datos de la app y registro.
 """

@@ -1,5 +1,9 @@
 # Cambios
 
+## Sin publicar
+
+- Código: las licencias (`LicenseManager`, `MakeCodeLicenseClient`, demo y modo desarrollador) pasan a `filesync_core/licencias.py`. `Organizador.py` baja de 6.126 a unas 5.000 líneas y las reexporta, así que nada cambia para el usuario. 161 pruebas.
+
 ## 3.3.0 (5 de diciembre de 2026)
 
 Implementación de la auditoría técnica del 4 de diciembre de 2026. Detalle y pruebas de cada punto en `PROGRESO_MEJORAS.md`.
