@@ -1,10 +1,10 @@
-# Licencias con firma RSA (opcional, costo $0)
+# Licencias con firma RSA (costo $0)
 
-Desde la versión 3.3, la app sabe verificar firmas RSA. Mientras no la actives, todo sigue funcionando con el esquema actual (firma con el secreto compartido de Make), sin ningún cambio para tus clientes.
+Desde el 5 de diciembre de 2026 es la **única** firma: Make responde con `rsa_sig` y la app la verifica con la clave pública. El esquema viejo (`sig` con un secreto compartido) se retiró de Make y del código.
 
-## Por qué conviene
+## Por qué
 
-Hoy Make firma cada respuesta con un secreto que también viaja dentro del ejecutable. Quien lea ese secreto puede fabricar respuestas de licencia «válidas». Con RSA, el servidor firma con una clave privada que nunca sale de él y la app solo lleva la clave pública, que no sirve para firmar.
+Antes Make firmaba cada respuesta con un secreto que también viajaba dentro del ejecutable: quien lo leyera podía fabricar respuestas de licencia «válidas». Con RSA, el servidor firma con una clave privada que nunca sale de él y la app solo lleva la clave pública, que no sirve para firmar.
 
 ## Costo
 
@@ -35,7 +35,7 @@ Hoy Make firma cada respuesta con un secreto que también viaja dentro del ejecu
    - **33 «Firma RSA demo usada»**, primer módulo de «Demo FileSync Pro: ya usada» (el filtro de la ruta está en él). Mensaje: `code_hash|machine|nonce|used`. Lo usa la respuesta 14.
    - Cuerpo de cada uno: `{"token":"<SHARED_TOKEN>","message":"<mensaje>"}`, JSON, «Parse response» activado y **«Follow all redirect» activado** (Apps Script responde con una redirección).
    - Cada uno tiene un manejador de errores *Resume*: si Google falla, la respuesta sale igual pero sin `rsa_sig`, y las activaciones de CipherVault no se afectan.
-   - Las respuestas agregan `"rsa_sig":"{{substring(replace(N.data.rsa_sig; "/[^A-Za-z0-9+\/=]/g"; emptystring); 0; 700)}}"` y conservan `sig`. El filtro es obligatorio: si Google devuelve una página de error en vez de JSON, Make metería el HTML completo y la respuesta dejaría de ser JSON para todos (pasó el 5 de diciembre), para que las versiones anteriores sigan funcionando. CipherVault ignora el campo nuevo.
+   - Las respuestas llevan `"rsa_sig":"{{substring(replace(N.data.rsa_sig; "/[^A-Za-z0-9+\/=]/g"; emptystring); 0; 700)}}"`. El filtro es obligatorio: si Google devuelve una página de error en vez de JSON, Make metería el HTML completo y la respuesta dejaría de ser JSON para todos (pasó el 5 de diciembre). CipherVault ignora el campo.
    - Si cambias la URL del script o el token, actualízalos en los tres módulos.
 
 4. **Probar sin publicar.** Ejecuta `.\.venv313\Scripts\python.exe tools\diagnostico_licencia.py`: si la clave del `.env` falta o está mal, te muestra la línea exacta que debes poner (solo el Base64 de la clave, en una sola línea y sin `\n`; es la forma más segura de copiarla). Vuelve a ejecutarlo: debe decir «Firma RSA (rsa_sig) con la clave de .env: VÁLIDA».
@@ -44,16 +44,17 @@ Hoy Make firma cada respuesta con un secreto que también viaja dentro del ejecu
 
 5. **Publicar.** Ejecuta `tools\diagnostico_licencia.py --secreto-github` y pega el archivo que abre en el secret `FILESYNC_PRO_RUNTIME_CONFIG` de GitHub. Luego crea la etiqueta de la versión.
 
-## Retirar el secreto compartido de Make
+## El secreto compartido viejo (retirado)
 
-Con la clave pública, la app solo acepta `rsa_sig`; el secreto compartido (`FILESYNC_PRO_LICENSE_SIGNING_SECRET`) ya no la protege. **Cambiarlo no sirve**: las versiones viejas lo llevan dentro y lo seguirían aceptando con un servidor falso, y además dejarían de activar con el Make real. Lo correcto es dejar de usarlo:
+Se retiró el 5 de diciembre de 2026, sin clientes de pago en versiones anteriores:
 
-1. **Desde la versión 3.3.1** (ya en el código): `build.ps1`, el build de Mac y `--secreto-github` no meten el secreto en la app cuando hay clave pública. La 3.3.0 todavía lo lleva, aunque no lo usa.
-2. **Cuando ningún cliente use la 3.2 o anteriores** (la 3.2 no avisa de versiones nuevas: escríbeles), y **CipherVault use su firma Ed25519** (`CIPHERVAULT_LICENSE_PUBKEY` configurada en sus builds):
-   - En Make, quita `"sig":"{{sha256(...)}}"` de las respuestas 8, 9, 13 y 14 (las demás no lo tienen). Deja `rsa_sig`.
-   - Borra `FILESYNC_PRO_LICENSE_SIGNING_SECRET` del `.env` de FileSync y `CIPHERVAULT_ACTIVATION_SECRET` del de CipherVault, si lo tiene.
-   - Ejecuta `tools\diagnostico_licencia.py`: debe decir «Firma RSA (rsa_sig) con la clave de .env: VÁLIDA».
-3. Desde ese momento no queda ningún secreto compartido: la única llave que puede firmar es la privada, guardada en Apps Script.
+- **Make:** las respuestas 8, 9, 13 y 14 ya no llevan `sig`; ningún escenario usa el secreto.
+- **App:** `MakeCodeLicenseClient(url, clave_publica)` solo acepta `rsa_sig`; sin clave pública no se puede activar nada.
+- **Builds:** `build.ps1` y la publicación en GitHub se detienen si falta la clave pública o no es válida, y nunca incluyen el secreto.
+- **Tu `.env`:** ya no lleva `FILESYNC_PRO_LICENSE_SIGNING_SECRET`.
+- **Pruebas:** firman con una llave RSA de prueba (`tests/firma_prueba.py`).
+
+Cambiar ese secreto no habría servido: las versiones viejas lo llevan dentro y lo seguirían aceptando con un servidor falso. Una versión 3.2 o anterior ya no puede activar con el Make real; no había clientes de pago con ella.
 
 ## Qué pasa con las licencias activadas antes de la 3.3
 

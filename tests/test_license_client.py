@@ -1,6 +1,6 @@
 # Pruebas del cliente de licencias por código (`MakeCodeLicenseClient` en Organizador.py).
 # Levantan un servidor HTTP local que imita el escenario "CipherVault - Canje de codigo" de Make
-# (mismo contrato: hash del código, hasta 3 equipos por código, respuesta firmada con sha256).
+# (mismo contrato: hash del código, hasta 3 equipos por código, respuesta firmada con RSA).
 import datetime as dt
 import hashlib
 import json
@@ -8,8 +8,8 @@ import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
+from firma_prueba import CLAVE_PUBLICA, OTRA_CLAVE_PUBLICA, firmar
 
-SECRET = "secreto-de-prueba"
 EMAIL = "cliente@example.com"
 CODE = "ABCD1234EFGH5678"
 CODE_SHOWN = "abcd-1234-efgh-5678"  # Como lo copia el cliente del correo.
@@ -51,12 +51,12 @@ class FakeMake:
                 return {"ok": False, "error": "used"}
             record["machine"] = ",".join(equipos + [machine])
         fields = [key, machine, nonce, record["plan"], record["reference"], str(record["meses"]), record["created_at"]]
-        sig = hashlib.sha256(("|".join(fields) + "|" + SECRET).encode()).hexdigest()
+        sig = firmar("|".join(fields))
         if self.tamper_signature:
-            sig = "0" * 64
+            sig = firmar("|".join(fields) + "|alterado")
         return {
             "ok": True, "plan": record["plan"], "reference": record["reference"],
-            "meses": str(record["meses"]), "created_at": record["created_at"], "sig": sig,
+            "meses": str(record["meses"]), "created_at": record["created_at"], "rsa_sig": sig,
         }
 
     def start(self):
@@ -103,7 +103,7 @@ def licenses():
 
 def _client(licenses, make, state=None):
     provider = (lambda: state) if state is not None else None
-    return licenses.MakeCodeLicenseClient(make.url, SECRET, state_provider=provider)
+    return licenses.MakeCodeLicenseClient(make.url, CLAVE_PUBLICA, state_provider=provider)
 
 
 def test_activate_binds_code_and_returns_expiration(licenses, make):
@@ -154,8 +154,8 @@ def test_tampered_signature_is_rejected(licenses, make):
         _client(licenses, make).activate_license(EMAIL, CODE, MACHINE_A)
 
 
-def test_wrong_signing_secret_is_rejected(licenses, make):
-    client = licenses.MakeCodeLicenseClient(make.url, "otro-secreto")
+def test_signature_from_another_key_is_rejected(licenses, make):
+    client = licenses.MakeCodeLicenseClient(make.url, OTRA_CLAVE_PUBLICA)
     with pytest.raises(licenses.LicensingError):
         client.activate_license(EMAIL, CODE, MACHINE_A)
 
@@ -168,9 +168,14 @@ def test_cipher_vault_code_is_not_valid_for_filesync(licenses, make):
     assert "no corresponde a FileSync Pro" in result["message"]
 
 
+def test_without_public_key_nothing_can_be_activated(licenses, make):
+    with pytest.raises(licenses.LicensingError):
+        licenses.MakeCodeLicenseClient(make.url, "").activate_license(EMAIL, CODE, MACHINE_A)
+
+
 def test_not_configured_raises(licenses):
     with pytest.raises(licenses.LicensingError):
-        licenses.MakeCodeLicenseClient("", "").activate_license(EMAIL, CODE, MACHINE_A)
+        licenses.MakeCodeLicenseClient("", CLAVE_PUBLICA).activate_license(EMAIL, CODE, MACHINE_A)
 
 
 def test_resolve_subscription_always_asks_for_code(licenses, make):

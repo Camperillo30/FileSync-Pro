@@ -130,7 +130,7 @@ def secreto_github() -> int:
         print("A desktop_runtime_config.json le faltan: " + ", ".join(faltan) + ". Ejecuta .\\build.ps1 para regenerarlo.")
         return 1
     config["FILESYNC_PRO_LICENSE_PUBLIC_KEY"] = cuerpo
-    # Con firma RSA, el secreto compartido de Make ya no hace falta en el build.
+    # El secreto compartido de Make ya no existe: se quita si quedó de una configuración vieja.
     config.pop("FILESYNC_PRO_LICENSE_SIGNING_SECRET", None)
     valor = json.dumps(config, indent=4, ensure_ascii=False)
     # Misma validación que hace GitHub Actions antes de compilar.
@@ -142,7 +142,7 @@ def secreto_github() -> int:
     original = json.loads(archivo_config.read_text(encoding="utf-8-sig"))
     if original != config:
         archivo_config.write_text(valor + "\n", encoding="utf-8")
-        print("Actualicé desktop_runtime_config.json: clave pública correcta y sin el secreto compartido (ya no hace falta).")
+        print("Actualicé desktop_runtime_config.json: clave pública correcta y sin el secreto compartido viejo.")
     print(f"desktop_runtime_config.json está listo: {len(config)} claves, empieza con {{ y termina con }}.")
     print("\n1. Se abrirá en el Bloc de notas: Ctrl+A y luego Ctrl+C (copia TODO, desde la { hasta la }).")
     print("2. GitHub > Settings > Secrets and variables > Actions > FILESYNC_PRO_RUNTIME_CONFIG > Update")
@@ -165,16 +165,13 @@ def main() -> int:
         return secreto_github()
     if len(sys.argv) >= 3 and sys.argv[1] == "--apps-script":
         return probar_apps_script(sys.argv[2])
-    cliente = O.MakeCodeLicenseClient(
-        O.LICENSE_REDEEM_URL, O.LICENSE_SIGNING_SECRET, public_key_pem=O.LICENSE_PUBLIC_KEY
-    )
+    cliente = O.MakeCodeLicenseClient(O.LICENSE_REDEEM_URL, O.LICENSE_PUBLIC_KEY)
     print(f"URL de licencias configurada: {'sí' if cliente.redeem_url else 'NO'}")
-    print(f"Secreto de firma configurado: {'sí' if cliente.signing_secret else 'NO'}")
     if cliente.public_key_error:
         print(f"Clave pública: NO VÁLIDA ({cliente.public_key_error})")
         revisar_clave_publica()
     else:
-        print(f"Clave pública RSA: {'sí' if cliente.public_key else 'no (se usa solo sig)'}")
+        print(f"Clave pública RSA: {'sí' if cliente.public_key else 'NO (sin ella la app no puede activar licencias)'}")
     if not cliente.redeem_url:
         return 1
 
@@ -212,9 +209,10 @@ def main() -> int:
     partes = [key, machine, nonce, estado]
     rsa = str(data.get("rsa_sig", ""))
     print(f"rsa_sig: {'vacío' if not rsa else f'{len(rsa)} caracteres'}")
-    if cliente.signing_secret:
-        sin_rsa = O.MakeCodeLicenseClient(O.LICENSE_REDEEM_URL, O.LICENSE_SIGNING_SECRET)
-        print(f"Firma de siempre (sig): {'VÁLIDA' if sin_rsa._check_signature(partes, data) else 'NO coincide'}")
+    if "sig" in data:
+        print("Aviso: Make todavía envía «sig» (el esquema viejo con secreto compartido).")
+    else:
+        print("sig: ya no se envía (correcto: solo queda la firma RSA)")
     clave, origen = cliente.public_key, ".env"
     archivo = ROOT / "claves_licencia" / "publica.pem"
     if clave is None and archivo.exists():

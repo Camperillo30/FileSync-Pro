@@ -3,14 +3,13 @@
 # - el estado local de la demo y su copia de respaldo (no se recupera borrando una copia),
 # - el corte limpio al organizar (solo cuentan los archivos organizados con éxito),
 # - qué facturas gastan la demo.
-import hashlib
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
+from firma_prueba import CLAVE_PUBLICA, firmar
 
-SECRET = "secreto-de-prueba"
 MACHINE = "c" * 64
 
 
@@ -42,8 +41,9 @@ class FakeDemoMake:
             return {"ok": False, "error": "invalid"}
         status = "used" if key in self.store else "granted"
         self.store.setdefault(key, {"machine": machine})
-        sig = hashlib.sha256(f"{key}|{machine}|{nonce}|{status}|{SECRET}".encode()).hexdigest()
-        return {"ok": True, "demo": status, "sig": "0" * 64 if self.tamper else sig}
+        firmado = f"{key}|{machine}|{nonce}|{status}"
+        sig = firmar(firmado + "|alterado" if self.tamper else firmado)
+        return {"ok": True, "demo": status, "rsa_sig": sig}
 
     def start(self):
         outer = self
@@ -78,7 +78,7 @@ def make():
 
 
 def test_demo_is_granted_once_per_machine(org, make):
-    client = org.MakeCodeLicenseClient(make.url, SECRET)
+    client = org.MakeCodeLicenseClient(make.url, CLAVE_PUBLICA)
     assert client.request_demo(MACHINE) == "granted"
     assert client.request_demo(MACHINE) == "used"
     assert client.request_demo("d" * 64) == "granted"
@@ -89,12 +89,12 @@ def test_demo_is_granted_once_per_machine(org, make):
 def test_demo_rejects_bad_signature(org, make):
     make.tamper = True
     with pytest.raises(org.LicensingError):
-        org.MakeCodeLicenseClient(make.url, SECRET).request_demo(MACHINE)
+        org.MakeCodeLicenseClient(make.url, CLAVE_PUBLICA).request_demo(MACHINE)
 
 
 def test_demo_needs_connection(org):
     with pytest.raises(org.LicensingError, match="internet"):
-        org.MakeCodeLicenseClient("http://127.0.0.1:9/", SECRET).request_demo(MACHINE, timeout=2)
+        org.MakeCodeLicenseClient("http://127.0.0.1:9/", CLAVE_PUBLICA).request_demo(MACHINE, timeout=2)
 
 
 # --- Estado local -----------------------------------------------------------------

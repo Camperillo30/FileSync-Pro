@@ -111,7 +111,7 @@ Para probar el `.exe` como desarrollador existe `.\build.ps1 -Dev`. Genera `dist
 .\build.ps1
 ```
 
-`build.ps1` genera `desktop_runtime_config.json` a partir del `.env`, con la URL del servicio de activación, el secreto con que se firman sus respuestas, los links de pago y la licencia por defecto. Lo embebe en `dist\FileSync Pro.exe`. Además prepara Tesseract en `vendor\tesseract` y lo adelgaza. Con `-SkipOcr` compila sin OCR y con `-NoSlim` deja Tesseract completo.
+`build.ps1` genera `desktop_runtime_config.json` a partir del `.env`, con la URL del servicio de activación, la clave pública RSA con que se verifican sus respuestas (obligatoria, ver `docs/LICENCIAS_RSA.md`), los links de pago y la licencia por defecto. Lo embebe en `dist\FileSync Pro.exe`. Además prepara Tesseract en `vendor\tesseract` y lo adelgaza. Con `-SkipOcr` compila sin OCR y con `-NoSlim` deja Tesseract completo.
 
 Si está instalado [Inno Setup](https://jrsoftware.org/isinfo.php) 6.3 o superior (`winget install JRSoftware.InnoSetup`), también genera el instalador `dist\FileSync-Pro-Setup.exe` (nombre fijo, para que el enlace de descarga no cambie) a partir de `installer/FileSyncPro.iss`. El instalador no pide permisos de administrador, crea los accesos directos y aparece en «Agregar o quitar programas». Al desinstalar no se borran la licencia ni los datos del usuario. Con `-SkipInstaller` se omite. Al terminar muestra el SHA-256 del `.exe` y del instalador.
 

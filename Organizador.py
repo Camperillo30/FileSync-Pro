@@ -429,12 +429,10 @@ def obtener_aviso_derechos() -> str:
     )
 
 
-# Licencias por código de activación (Make): URL del webhook de canje y secreto con el que Make firma
-# cada respuesta. Ambos viajan en desktop_runtime_config.json (lo genera build.ps1 desde el .env).
+# Licencias por código de activación (Make): URL del webhook de canje y clave PÚBLICA con la que
+# se verifican sus respuestas (ver docs/LICENCIAS_RSA.md). Ambas viajan en desktop_runtime_config.json
+# (lo genera build.ps1 desde el .env). La clave va en una sola línea: solo el Base64, o con "\n".
 LICENSE_REDEEM_URL = os.getenv("FILESYNC_PRO_LICENSE_REDEEM_URL", "").strip()
-LICENSE_SIGNING_SECRET = os.getenv("FILESYNC_PRO_LICENSE_SIGNING_SECRET", "").strip()
-# Clave PÚBLICA del servidor de firmas RSA (opcional; ver docs/LICENCIAS_RSA.md).
-# En el .env se escribe en una sola línea con "\n" donde van los saltos.
 LICENSE_PUBLIC_KEY = os.getenv("FILESYNC_PRO_LICENSE_PUBLIC_KEY", "").replace("\\n", "\n").strip()
 DEFAULT_PLAN_CODE = "basica"
 DEFAULT_SUBSCRIPTION_PLAN_CODE = os.getenv("FILESYNC_PRO_DEFAULT_PLAN_CODE", DEFAULT_PLAN_CODE).strip().lower() or DEFAULT_PLAN_CODE
@@ -619,9 +617,8 @@ class ModernOrganizadorGUI(tk.Tk):
         self.process_recovery = ProcessRecoveryManager()  # Reanudar organizaciones interrumpidas.
         # Licencias por código de activación canjeado en Make (ver `MakeCodeLicenseClient`).
         self.api_client = MakeCodeLicenseClient(
-            LICENSE_REDEEM_URL, LICENSE_SIGNING_SECRET,
+            LICENSE_REDEEM_URL, LICENSE_PUBLIC_KEY,
             state_provider=lambda: self.license_manager.state,
-            public_key_pem=LICENSE_PUBLIC_KEY,
         )
         # La licencia guardada solo cuenta si la respalda una respuesta firmada (B5).
         self.license_manager.proof_verifier = self.api_client.verify_proof

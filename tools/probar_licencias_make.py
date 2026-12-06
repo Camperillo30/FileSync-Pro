@@ -12,7 +12,7 @@ Qué hace, en orden:
 Uso (PowerShell, desde la carpeta del proyecto):
 
     $env:WOMPI_EVENTS_SECRET = "prod_events_..."            # Secreto de eventos de Wompi
-    $env:FILESYNC_PRO_LICENSE_SIGNING_SECRET = "..."         # El mismo que pones en .env
+    $env:FILESYNC_PRO_LICENSE_PUBLIC_KEY = "MIIB..."         # La misma clave pública del .env (o deja claves_licencia/publica.pem)
     $env:FILESYNC_PRO_PAYMENT_HOOK_URL = "https://hook.us2.make.com/..."    # Webhook de pagos (Wompi)
     $env:FILESYNC_PRO_LICENSE_REDEEM_URL = "https://hook.us2.make.com/..."  # Webhook "Canje de codigo"
     python tools\\probar_licencias_make.py --email tu_correo@gmail.com --plan pro
@@ -78,17 +78,33 @@ def code_hash(email, code):
     return hashlib.sha256(f"{clean}|{email.strip().lower()}".encode()).hexdigest()
 
 
-def redeem(email, code, machine, signing_secret):
-    """Canjea el código en el webhook de Make como lo haría el equipo `machine` y verifica la firma."""
+def cargar_clave_publica():
+    """Clave pública RSA: la de FILESYNC_PRO_LICENSE_PUBLIC_KEY o la de claves_licencia/publica.pem."""
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from filesync_core.rsa_verify import load_public_key_pem
+
+    valor = os.getenv("FILESYNC_PRO_LICENSE_PUBLIC_KEY", "").replace("\\n", "\n").strip()
+    archivo = Path(__file__).resolve().parents[1] / "claves_licencia" / "publica.pem"
+    if not valor and archivo.exists():
+        valor = archivo.read_text(encoding="utf-8")
+    return load_public_key_pem(valor) if valor else None
+
+
+def redeem(email, code, machine, public_key):
+    """Canjea el código en el webhook de Make como lo haría el equipo `machine` y verifica la firma RSA."""
+    from filesync_core.rsa_verify import verify_pkcs1_sha256
+
     chash = code_hash(email, code)
     nonce = uuid.uuid4().hex
     _, body = post_json(REDEEM_HOOK, {"v": 1, "code_hash": chash, "machine": machine, "nonce": nonce})
     data = json.loads(body)
     if not data.get("ok"):
         return {"ok": False, "error": data.get("error")}, chash
-    signed = "|".join([chash, machine, nonce, str(data["plan"]), str(data["reference"]),
-                       str(data["meses"]), str(data["created_at"]), signing_secret])
-    data["firma_ok"] = hashlib.sha256(signed.encode()).hexdigest() == data.get("sig")
+    mensaje = "|".join([chash, machine, nonce, str(data["plan"]), str(data["reference"]),
+                        str(data["meses"]), str(data["created_at"])])
+    data["firma_ok"] = verify_pkcs1_sha256(public_key, mensaje.encode(), str(data.get("rsa_sig", "")))
     return data, chash
 
 
@@ -100,9 +116,9 @@ def main():
     args = parser.parse_args()
 
     events_secret = os.getenv("WOMPI_EVENTS_SECRET", "").strip()
-    signing_secret = os.getenv("FILESYNC_PRO_LICENSE_SIGNING_SECRET", "").strip()
-    if not events_secret or not signing_secret:
-        sys.exit("Faltan WOMPI_EVENTS_SECRET y/o FILESYNC_PRO_LICENSE_SIGNING_SECRET en el entorno (ver el inicio del archivo).")
+    public_key = cargar_clave_publica()
+    if not events_secret or public_key is None:
+        sys.exit("Faltan WOMPI_EVENTS_SECRET y/o la clave pública (FILESYNC_PRO_LICENSE_PUBLIC_KEY o claves_licencia/publica.pem).")
     if not PAYMENT_HOOK or not REDEEM_HOOK:
         sys.exit("Faltan FILESYNC_PRO_PAYMENT_HOOK_URL y/o FILESYNC_PRO_LICENSE_REDEEM_URL en el entorno (ver el inicio del archivo).")
 
@@ -115,17 +131,17 @@ def main():
     code = input("   Pega el código recibido: ").strip()
 
     print("2) Canje en el equipo A")
-    data, chash = redeem(email, code, machine_a, signing_secret)
-    print("  ", {k: v for k, v in data.items() if k != "sig"})
+    data, chash = redeem(email, code, machine_a, public_key)
+    print("  ", {k: v for k, v in data.items() if k not in ("sig", "rsa_sig", "token", "tsig")})
     assert data.get("ok") and data.get("firma_ok") and str(data["plan"]).startswith("fs-"), "El canje debía salir bien"
     first_created = data["created_at"]
 
     print("3) Mismo código en los equipos B y C (deben salir bien) y en el D (debe rechazarse)")
     for nombre, maquina in (("B", machine_b), ("C", machine_c)):
-        data_x, _ = redeem(email, code, maquina, signing_secret)
-        print(f"   {nombre}:", {k: v for k, v in data_x.items() if k != "sig"})
+        data_x, _ = redeem(email, code, maquina, public_key)
+        print(f"   {nombre}:", {k: v for k, v in data_x.items() if k not in ("sig", "rsa_sig", "token", "tsig")})
         assert data_x.get("ok") and data_x.get("firma_ok"), f"El equipo {nombre} debía ser aceptado"
-    data_d, _ = redeem(email, code, machine_d, signing_secret)
+    data_d, _ = redeem(email, code, machine_d, public_key)
     print("   D:", data_d)
     assert not data_d.get("ok") and data_d.get("error") == "used", "El equipo D debía ser rechazado"
 
@@ -134,8 +150,8 @@ def main():
     ref2 = send_payment(email, args.plan, events_secret)
     print("   Esperando 20 s a que Make procese...")
     time.sleep(20)
-    data2, _ = redeem(email, code, machine_a, signing_secret)
-    print("  ", {k: v for k, v in data2.items() if k != "sig"})
+    data2, _ = redeem(email, code, machine_a, public_key)
+    print("  ", {k: v for k, v in data2.items() if k not in ("sig", "rsa_sig", "token", "tsig")})
     assert data2.get("ok") and data2.get("firma_ok")
     assert data2["created_at"] != first_created, "created_at debía avanzar tras el segundo pago"
     print("   Debe haber llegado el correo 'Renovamos tu licencia de FileSync Pro' (y NINGÚN código nuevo).")

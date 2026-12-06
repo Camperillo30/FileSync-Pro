@@ -25,7 +25,6 @@ crypto = pytest.importorskip("cryptography")
 from cryptography.hazmat.primitives import hashes, serialization  # noqa: E402
 from cryptography.hazmat.primitives.asymmetric import padding, rsa  # noqa: E402
 
-SECRET = "secreto-de-prueba"
 EMAIL = "cliente@example.com"
 CODE = "ABCD1234EFGH5678"
 
@@ -89,10 +88,10 @@ def test_rsa_rechaza_solo_la_primera_linea_del_pem():
 
 # --- Servidor falso de Make ---------------------------------------------------------
 class ServidorFalso:
-    """Imita el webhook de canje; puede firmar con el secreto, con RSA o con ambos."""
+    """Imita el webhook de canje; con `con_rsa=False` responde sin firma RSA."""
 
-    def __init__(self, privada=None, con_rsa=True, con_secreto=True):
-        self.privada, self.con_rsa, self.con_secreto = privada, con_rsa, con_secreto
+    def __init__(self, privada=None, con_rsa=True):
+        self.privada, self.con_rsa = privada, con_rsa
         self.peticiones = 0
         creado = (dt.datetime.now(dt.timezone(dt.timedelta(hours=-5))) - dt.timedelta(days=1))
         self.creado = creado.strftime("%Y-%m-%dT%H:%M:%S")
@@ -103,8 +102,6 @@ class ServidorFalso:
             return {"ok": False, "error": "invalid"}
         campos = [payload["code_hash"], payload["machine"], payload["nonce"], "fs-premium", "REF-1", "1", self.creado]
         respuesta = {"ok": True, "plan": "fs-premium", "reference": "REF-1", "meses": "1", "created_at": self.creado}
-        if self.con_secreto:
-            respuesta["sig"] = hashlib.sha256(("|".join(campos) + "|" + SECRET).encode()).hexdigest()
         if self.con_rsa:
             respuesta["rsa_sig"] = _firmar(self.privada, "|".join(campos))
         return respuesta
@@ -161,36 +158,38 @@ def _activar(O, cliente):
 def test_con_clave_publica_la_firma_rsa_activa_la_licencia(O, llaves):
     privada, pem = llaves
     with ServidorFalso(privada) as make:
-        manager = _activar(O, O.MakeCodeLicenseClient(make.url, SECRET, public_key_pem=pem))
+        manager = _activar(O, O.MakeCodeLicenseClient(make.url, pem))
         assert manager.is_feature_unlocked()
 
 
-def test_con_clave_publica_no_hace_falta_el_secreto(O, llaves):
-    # Los builds con firma RSA ya no llevan el secreto compartido de Make.
+def test_la_activacion_solo_necesita_la_clave_publica(O, llaves):
     privada, pem = llaves
     with ServidorFalso(privada) as make:
-        manager = _activar(O, O.MakeCodeLicenseClient(make.url, "", public_key_pem=pem))
+        manager = _activar(O, O.MakeCodeLicenseClient(make.url, pem))
         assert manager.is_feature_unlocked()
 
 
-def test_con_clave_publica_no_basta_el_secreto(O, llaves):
+def test_sin_rsa_sig_la_respuesta_se_rechaza(O, llaves):
     privada, pem = llaves
     with ServidorFalso(privada, con_rsa=False) as make:
-        cliente = O.MakeCodeLicenseClient(make.url, SECRET, public_key_pem=pem)
+        cliente = O.MakeCodeLicenseClient(make.url, pem)
         with pytest.raises(O.LicensingError):
             cliente.activate_license(EMAIL, CODE, "a" * 64)
 
 
-def test_sin_clave_publica_sigue_funcionando_el_esquema_actual(O):
-    with ServidorFalso(con_rsa=False) as make:
-        assert _activar(O, O.MakeCodeLicenseClient(make.url, SECRET)).is_feature_unlocked()
+def test_sin_clave_publica_no_se_puede_activar(O, llaves):
+    # El esquema viejo (secreto compartido) ya no existe: sin clave pública no hay nada que verificar.
+    privada, _pem = llaves
+    with ServidorFalso(privada) as make:
+        with pytest.raises(O.LicensingError):
+            O.MakeCodeLicenseClient(make.url, "").activate_license(EMAIL, CODE, "a" * 64)
 
 
 # --- B5: licencia local con respaldo firmado ------------------------------------------
 def test_editar_el_plan_bloquea_la_licencia(O, llaves):
     privada, pem = llaves
     with ServidorFalso(privada) as make:
-        cliente = O.MakeCodeLicenseClient(make.url, SECRET, public_key_pem=pem)
+        cliente = O.MakeCodeLicenseClient(make.url, pem)
         manager = _activar(O, cliente)
     manager.state["subscription_expires_at"] = "2099-01-01T00:00:00-05:00"
     assert not manager.is_feature_unlocked()
@@ -199,7 +198,7 @@ def test_editar_el_plan_bloquea_la_licencia(O, llaves):
 
 def test_licencia_editada_a_mano_sin_prueba_no_desbloquea(O):
     manager = O.LicenseManager()
-    manager.proof_verifier = O.MakeCodeLicenseClient("http://127.0.0.1:9/", SECRET).verify_proof
+    manager.proof_verifier = O.MakeCodeLicenseClient("http://127.0.0.1:9/", "").verify_proof
     manager.state.update({
         "status": "active", "email": EMAIL, "license_key": CODE, "subscription_plan_code": "premium",
         "subscription_expires_at": "2099-01-01T00:00:00+00:00",
@@ -210,7 +209,7 @@ def test_licencia_editada_a_mano_sin_prueba_no_desbloquea(O):
 def test_licencia_copiada_a_otro_equipo_no_desbloquea(O, llaves, monkeypatch):
     privada, pem = llaves
     with ServidorFalso(privada) as make:
-        manager = _activar(O, O.MakeCodeLicenseClient(make.url, SECRET, public_key_pem=pem))
+        manager = _activar(O, O.MakeCodeLicenseClient(make.url, pem))
     monkeypatch.setattr(O.LicenseManager, "get_device_id", staticmethod(lambda: "otro-equipo"))
     manager._proof_cache = None
     assert not manager.is_feature_unlocked()
@@ -219,7 +218,7 @@ def test_licencia_copiada_a_otro_equipo_no_desbloquea(O, llaves, monkeypatch):
 def test_reloj_atrasado_bloquea_hasta_consultar(O, llaves):
     privada, pem = llaves
     with ServidorFalso(privada) as make:
-        manager = _activar(O, O.MakeCodeLicenseClient(make.url, SECRET, public_key_pem=pem))
+        manager = _activar(O, O.MakeCodeLicenseClient(make.url, pem))
     futuro = dt.datetime.now(dt.UTC) + dt.timedelta(days=3)
     manager.state["license_seen_at"] = futuro.isoformat()
     assert not manager.is_feature_unlocked()
@@ -229,7 +228,7 @@ def test_reloj_atrasado_bloquea_hasta_consultar(O, llaves):
 def test_el_codigo_original_no_se_guarda_y_la_credencial_sirve(O, llaves):
     privada, pem = llaves
     with ServidorFalso(privada) as make:
-        cliente = O.MakeCodeLicenseClient(make.url, SECRET, public_key_pem=pem)
+        cliente = O.MakeCodeLicenseClient(make.url, pem)
         manager = _activar(O, cliente)
         guardado = manager.license_file.read_bytes()
         assert CODE.encode() not in guardado
@@ -288,13 +287,13 @@ def test_el_foco_de_un_campo_no_dispara_la_revision(O):
 
 
 def test_una_clave_publica_mal_pegada_no_impide_abrir_la_app(O, caplog):
-    cliente = O.MakeCodeLicenseClient("https://example.com/hook", SECRET, public_key_pem="-----BEGIN PUBLIC KEY-----")
+    cliente = O.MakeCodeLicenseClient("https://example.com/hook", "-----BEGIN PUBLIC KEY-----")
     assert cliente.public_key is None
     assert "UNA sola línea" in cliente.public_key_error
 
 
 def test_solo_se_aceptan_urls_https(O):
-    assert O.MakeCodeLicenseClient("https://hook.us2.make.com/x", SECRET).redeem_url
-    assert O.MakeCodeLicenseClient("http://127.0.0.1:8000/", SECRET).redeem_url
-    assert O.MakeCodeLicenseClient("http://hook.us2.make.com/x", SECRET).redeem_url == ""
-    assert O.MakeCodeLicenseClient("file:///etc/passwd", SECRET).redeem_url == ""
+    assert O.MakeCodeLicenseClient("https://hook.us2.make.com/x", "").redeem_url
+    assert O.MakeCodeLicenseClient("http://127.0.0.1:8000/", "").redeem_url
+    assert O.MakeCodeLicenseClient("http://hook.us2.make.com/x", "").redeem_url == ""
+    assert O.MakeCodeLicenseClient("file:///etc/passwd", "").redeem_url == ""

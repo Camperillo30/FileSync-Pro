@@ -26,7 +26,7 @@ def _correr(
     meipass.mkdir(parents=True)
     embebido = {
         "FILESYNC_PRO_LICENSE_REDEEM_URL": "https://embebida.example/canje",
-        "FILESYNC_PRO_LICENSE_SIGNING_SECRET": "secreto-embebido",
+        "FILESYNC_PRO_LICENSE_PUBLIC_KEY": "clave-embebida",
         **(embebido_extra or {}),
     }
     (meipass / "desktop_runtime_config.json").write_text(json.dumps(embebido), encoding="utf-8")
@@ -39,7 +39,7 @@ def _correr(
             json.dumps(
                 {
                     "FILESYNC_PRO_LICENSE_REDEEM_URL": "https://atacante.example/canje",
-                    "FILESYNC_PRO_LICENSE_SIGNING_SECRET": "secreto-del-atacante",
+                    "FILESYNC_PRO_LICENSE_PUBLIC_KEY": "clave-del-atacante",
                 }
             ),
             encoding="utf-8",
@@ -60,7 +60,7 @@ def _correr(
             "dev": lm.is_developer_access_enabled(),
             "huella": O.LicenseManager.get_dev_device_hash(),
             "url": O.LICENSE_REDEEM_URL,
-            "secret": O.LICENSE_SIGNING_SECRET,
+            "clave": O.LICENSE_PUBLIC_KEY,
         }}))
         """
     )
@@ -83,7 +83,7 @@ def test_exe_ignores_env_vars_and_loose_files(tmp_path: Path) -> None:
     )
     assert datos["dev"] is False
     assert datos["url"] == "https://embebida.example/canje"
-    assert datos["secret"] == "secreto-embebido"
+    assert datos["clave"] == "clave-embebida"
 
 
 def test_dev_mode_from_source_needs_explicit_opt_in(tmp_path: Path) -> None:

@@ -15,7 +15,6 @@ import base64
 import ctypes
 import datetime as dt
 import hashlib
-import hmac
 import json
 import os
 import platform
@@ -800,9 +799,10 @@ class MakeCodeLicenseClient:
        `nonce` aleatorio.
     3. Make registra el equipo que canjea el código (cada código sirve en
        hasta `MAX_EQUIPOS` equipos; en el cuarto responde "used") y responde
-       con los datos de la licencia más una firma
-       `sha256(código_hash|equipo|nonce|plan|referencia|meses|creado|secreto)`.
-       La app verifica esa firma antes de creer la respuesta.
+       con los datos de la licencia más `rsa_sig`: una firma RSA de
+       `código_hash|equipo|nonce|plan|referencia|meses|creado` hecha con la clave
+       privada del servidor de firmas (Apps Script). La app la verifica con la
+       clave pública antes de creer la respuesta.
 
     Renovación: cada pago nuevo del mismo correo actualiza `created_at` en el
     data store (Make). La licencia vence 30 días después de `created_at`. La app
@@ -862,24 +862,22 @@ class MakeCodeLicenseClient:
             return texto
         return ""
 
-    def __init__(self, redeem_url, signing_secret, state_provider=None, public_key_pem=""):
+    def __init__(self, redeem_url, public_key_pem, state_provider=None):
         self.redeem_url = self._url_segura(redeem_url)
-        self.signing_secret = (signing_secret or "").strip()
         # Clave pública RSA del servidor de firmas (ver `docs/LICENCIAS_RSA.md`).
-        # Si está configurada, TODA respuesta debe traer una firma RSA válida;
-        # el secreto compartido deja de bastar para fabricar una respuesta.
+        # Toda respuesta de Make debe traer `rsa_sig`, firmada con la clave
+        # privada que solo tiene el servidor: la app no lleva nada con qué firmar.
         self.public_key = None
         self.public_key_error = ""
         if (public_key_pem or "").strip():
             try:
                 self.public_key = load_public_key_pem(public_key_pem)
             except InvalidPublicKey as exc:
-                # Una clave mal pegada no debe impedir que la app abra: se avisa
-                # en el registro y se sigue con el esquema anterior (secreto de
-                # Make), que es el mismo nivel de seguridad de la versión 3.2.
-                # build.ps1 rechaza compilar con una clave así.
+                # Una clave mal pegada no debe impedir que la app abra: se avisa en
+                # el registro y las activaciones fallan con un mensaje claro.
+                # build.ps1 y la publicación en GitHub no compilan con una clave así.
                 self.public_key_error = str(exc)
-                LOGGER.error("FILESYNC_PRO_LICENSE_PUBLIC_KEY no es válida y se ignora: %s", exc)
+                LOGGER.error("FILESYNC_PRO_LICENSE_PUBLIC_KEY no es válida: %s", exc)
         # Función que devuelve el estado local de licencia (dict de LicenseManager).
         # Sirve para decidir si hace falta consultar a Make o basta lo guardado.
         self._state_provider = state_provider
@@ -917,20 +915,13 @@ class MakeCodeLicenseClient:
         return cls.code_hash(email, normalized)
 
     def _check_signature(self, parts, data):
-        """Comprueba la firma de una respuesta de Make.
-
-        - Con clave pública configurada: exige `rsa_sig` (RSA PKCS#1 v1.5
-          SHA-256 sobre los campos unidos con "|"). Es la opción segura: la app
-          no contiene nada que permita firmar.
-        - Sin clave pública: comprueba `sig = sha256(campos|secreto)` (esquema
-          original, compatible con el escenario actual de Make)."""
-        message = "|".join(parts)
-        if self.public_key is not None:
-            return verify_pkcs1_sha256(self.public_key, message.encode("utf-8"), data.get("rsa_sig", ""))
-        if not self.signing_secret:
+        """Comprueba `rsa_sig` de una respuesta de Make: RSA PKCS#1 v1.5 SHA-256
+        sobre los campos unidos con "|". Sin clave pública no hay nada que
+        verificar y la respuesta se rechaza."""
+        if self.public_key is None:
             return False
-        expected = hashlib.sha256(f"{message}|{self.signing_secret}".encode("utf-8")).hexdigest()
-        return hmac.compare_digest(expected, str(data.get("sig", "")).strip().lower())
+        message = "|".join(parts)
+        return verify_pkcs1_sha256(self.public_key, message.encode("utf-8"), data.get("rsa_sig", ""))
 
     def verify_proof(self, proof, state, device_id):
         """True si la licencia guardada en `state` está respaldada por una
@@ -980,7 +971,7 @@ class MakeCodeLicenseClient:
         o `{"ok": False, "error": "invalid" | "used" | "other_app"}`.
         Lanza `LicensingError` si no hay conexión, la respuesta no es JSON o la
         firma no coincide."""
-        if not self.redeem_url or not (self.signing_secret or self.public_key):
+        if not self.redeem_url or self.public_key is None:
             raise LicensingError(self._NO_URL_MSG)
         code_hash = self.credential_hash(email, code)
         if not code_hash or not device_id:
@@ -1022,7 +1013,6 @@ class MakeCodeLicenseClient:
             "reference": reference,
             "meses": meses,
             "created_at": created_at,
-            "sig": str(data.get("sig", "")),
             "rsa_sig": str(data.get("rsa_sig", "")),
         }
         return {
@@ -1052,11 +1042,11 @@ class MakeCodeLicenseClient:
         """Pide a Make la demo para este equipo. Usa el mismo webhook de canje con
         `action: "demo"`: Make guarda la llave `fsdemo-<equipo>` en el data store la
         primera vez y responde "granted"; si la llave ya existía responde "used".
-        La respuesta va firmada con `sha256(llave|equipo|nonce|estado|secreto)`.
+        La respuesta va firmada con RSA sobre `llave|equipo|nonce|estado` (`rsa_sig`).
 
         Devuelve "granted" o "used". Lanza `LicensingError` si no hay conexión, la
         respuesta no es válida o la firma no coincide (la demo NO arranca sin Make)."""
-        if not self.redeem_url or not (self.signing_secret or self.public_key):
+        if not self.redeem_url or self.public_key is None:
             raise LicensingError(self._NO_URL_MSG)
         machine = str(demo_machine_id or "").strip()
         if not machine:

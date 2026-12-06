@@ -81,8 +81,7 @@ if (Test-Path $localEnvPath) {
 
 $embeddedDesktopConfig = [ordered]@{
     FILESYNC_PRO_LICENSE_REDEEM_URL     = Get-ConfigValue -Key "FILESYNC_PRO_LICENSE_REDEEM_URL"
-    FILESYNC_PRO_LICENSE_SIGNING_SECRET = Get-ConfigValue -Key "FILESYNC_PRO_LICENSE_SIGNING_SECRET"
-    # Clave PUBLICA RSA (opcional, ver docs/LICENCIAS_RSA.md). Es publica: puede ir en el .exe.
+    # Clave PUBLICA RSA (obligatoria, ver docs/LICENCIAS_RSA.md). Es publica: puede ir en el .exe.
     FILESYNC_PRO_LICENSE_PUBLIC_KEY     = Get-ConfigValue -Key "FILESYNC_PRO_LICENSE_PUBLIC_KEY"
     FILESYNC_PRO_DEFAULT_PLAN_CODE      = Get-ConfigValue -Key "FILESYNC_PRO_DEFAULT_PLAN_CODE" -Default "basica"
     WOMPI_SUBSCRIPTION_LINK_MAP         = Get-JsonObjectValue -RawValue (Get-ConfigValue -Key "WOMPI_SUBSCRIPTION_LINK_MAP" -Default "{}")
@@ -91,8 +90,8 @@ $embeddedDesktopConfig = [ordered]@{
 if ([string]::IsNullOrWhiteSpace($embeddedDesktopConfig.FILESYNC_PRO_LICENSE_REDEEM_URL)) {
     throw "Falta FILESYNC_PRO_LICENSE_REDEEM_URL en tu .env (la URL del webhook 'Canje de codigo' de Make). Sin ella el ejecutable no puede activar licencias."
 }
-if ([string]::IsNullOrWhiteSpace($embeddedDesktopConfig.FILESYNC_PRO_LICENSE_SIGNING_SECRET) -and [string]::IsNullOrWhiteSpace($embeddedDesktopConfig.FILESYNC_PRO_LICENSE_PUBLIC_KEY)) {
-    Write-Warning "Faltan FILESYNC_PRO_LICENSE_PUBLIC_KEY y FILESYNC_PRO_LICENSE_SIGNING_SECRET en tu .env. Sin una de las dos, el ejecutable no podrá activar ningún código de licencia."
+if ([string]::IsNullOrWhiteSpace($embeddedDesktopConfig.FILESYNC_PRO_LICENSE_PUBLIC_KEY)) {
+    throw "Falta FILESYNC_PRO_LICENSE_PUBLIC_KEY en tu .env. Make solo firma con RSA: sin la clave pública el ejecutable no podría activar ningún código de licencia (ver docs/LICENCIAS_RSA.md)."
 }
 
 $publicKeyValue = [string]$embeddedDesktopConfig.FILESYNC_PRO_LICENSE_PUBLIC_KEY
@@ -102,13 +101,6 @@ if (-not [string]::IsNullOrWhiteSpace($publicKeyValue)) {
     if (-not ($conBloque -or $soloBase64)) {
         throw "FILESYNC_PRO_LICENSE_PUBLIC_KEY no es valida en tu .env. Ejecuta: python tools\diagnostico_licencia.py (te muestra la linea correcta)."
     }
-}
-
-if (-not [string]::IsNullOrWhiteSpace($publicKeyValue)) {
-    # Con la clave pública, la app solo acepta la firma RSA: el secreto compartido ya no sirve
-    # para nada dentro del .exe y es mejor que no viaje en él (ver docs/LICENCIAS_RSA.md).
-    $embeddedDesktopConfig.Remove("FILESYNC_PRO_LICENSE_SIGNING_SECRET")
-    Write-Host "Firma RSA activa: el secreto compartido de Make NO se incluye en el ejecutable."
 }
 
 $embeddedDesktopConfig | ConvertTo-Json -Depth 6 | Set-Content $desktopConfigPath -Encoding UTF8
