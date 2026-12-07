@@ -203,6 +203,26 @@ section + section { border-top: 1px solid var(--line); }
 .contact .sel { user-select: all; color: var(--gold-soft); font-weight: 600; }
 footer { border-top: 1px solid var(--line); }
 footer .wrap { padding-block: 22px; color: var(--muted); font-size: 13px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.guide-nav { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-bottom: 48px; }
+.guide-nav a { font-size: 14px; font-weight: 600; color: var(--text); text-decoration: none; border: 1px solid var(--line); border-radius: 999px; padding: 6px 14px; }
+.guide-nav a:hover, .guide-nav a:focus-visible { border-color: var(--gold); color: var(--gold-soft); }
+.guide-item { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: 40px; align-items: start; padding-block: 40px; border-top: 1px solid var(--line); scroll-margin-top: 16px; }
+.guide-item:nth-of-type(even) .guide-text { order: 2; }
+.guide-text { display: grid; gap: 12px; align-content: start; }
+.guide-n { font-family: var(--f-mono); font-size: 13px; color: var(--gold); }
+.guide-text h3 { font-size: 22px; }
+.guide-text p { margin: 0; color: var(--muted); }
+.guide-text ol { margin: 0; padding-left: 22px; display: grid; gap: 8px; }
+.guide-text ol li::marker { color: var(--gold); font-weight: 700; }
+.guide-text b { color: var(--text); }
+.guide-shots { display: grid; gap: 20px; }
+.shot { margin: 0; display: grid; gap: 8px; }
+.shot img { display: block; width: auto; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 10px; background: #1b2330; box-shadow: 0 18px 40px rgba(0,0,0,.45); }
+.shot figcaption { font-size: 13px; color: var(--muted); }
+#guia kbd { font-family: var(--f-mono); font-size: 12px; padding: 1px 6px; border: 1px solid var(--line); border-radius: 5px; color: var(--text); }
+.guide-hero { margin-bottom: 16px; }
+.center-note { text-align: center; margin-top: 32px; }
+@media (max-width: 820px) { .guide-item { grid-template-columns: 1fr; gap: 20px; } .guide-item:nth-of-type(even) .guide-text { order: 0; } }
 </style>
 </head>
 <body>
@@ -219,6 +239,7 @@ footer .wrap { padding-block: 22px; color: var(--muted); font-size: 13px; displa
         <div class="cta">
           <a class="btn solid" href="#demo">Descargar gratis</a>
           <a class="btn ghost" href="#licencias">Ver licencias</a>
+          <a class="btn ghost" href="#guia">Cómo se usa</a>
         </div>
       </div>
       <div class="hero-art" aria-hidden="true">
@@ -377,13 +398,96 @@ footer .wrap { padding-block: 22px; color: var(--muted); font-size: 13px; displa
       <div class="head center">
         <span class="label">Cómo funciona</span>
         <h2>Tres pasos y listo</h2>
-        <p class="lead">Sin configuraciones complicadas. La primera organización tarda menos que un café.</p>
+        <p class="lead">Sin configuraciones complicadas. La primera organización tarda menos que un café. ¿Quieres verlo en detalle? <a href="#guia">Mira la guía con capturas</a>.</p>
       </div>
       <div class="steps">
         <div class="step"><div class="bubble"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg></div><h3>Instalar</h3><p>Instala la app en Windows o Mac y actívala con tu código o con la demo.</p></div>
         <div class="step"><div class="bubble"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></div><h3>Elegir</h3><p>Escoge la carpeta que quieres ordenar y dónde quieres que quede todo.</p></div>
         <div class="step"><div class="bubble"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7"/></svg></div><h3>Organizar</h3><p>Un clic y cada archivo queda en su carpeta, por tipo, año y mes.</p></div>
       </div>
+    </div>
+  </section>
+
+  <section id="guia">
+    <div class="wrap">
+      <div class="head center">
+        <span class="label outline">Guía paso a paso</span>
+        <h2>Cómo usar cada función</h2>
+        <p class="lead">Lo nuevo de FileSync Pro, explicado con capturas reales de la app. Los archivos, empresas y facturas que ves son de ejemplo, con datos inventados.</p>
+      </div>
+      <nav class="guide-nav" aria-label="Funciones de la guía"><a href="#g-vista">Vista previa</a><a href="#g-reglas">Reglas propias</a><a href="#g-resumen">Resumen antes de organizar</a><a href="#g-historial">Historial y deshacer</a><a href="#g-vigilar">Carpeta vigilada</a><a href="#g-facturas">Lector de facturas</a><a href="#g-version">Aviso de versión nueva</a></nav>
+      <div class="guide-hero"><figure class="shot"><img src="guia/principal.webp" alt="Ventana principal de FileSync Pro en modo oscuro" width="1200" height="600" decoding="async"><figcaption>La ventana principal: a la izquierda la configuración, a la derecha el lector de facturas y el registro de actividad.</figcaption></figure></div>
+      <article class="guide-item" id="g-vista">
+        <div class="guide-text">
+          <span class="guide-n">01</span>
+          <h3>Vista previa</h3>
+          <p>Mira a qué carpeta iría cada archivo antes de mover nada. No gasta usos.</p>
+          <ol><li>Elige la carpeta de origen y la de destino.</li><li>Pulsa <b>Vista previa</b>.</li><li>Revisa la tabla: a la izquierda el archivo, a la derecha la carpeta a la que iría.</li><li>Pulsa <b>Cerrar</b>. Nada se ha movido todavía.</li></ol>
+          <p class="note">Si tienes activa la detección de recibos, algunas fotos podrían terminar en «Recibos» aunque la vista previa no lo muestre.</p>
+        </div>
+        <div class="guide-shots"><figure class="shot"><img src="guia/vista_previa.webp" alt="Ventana de vista previa con la lista de archivos y su carpeta de destino" width="820" height="520" decoding="async"><figcaption>Cada archivo con la carpeta a la que iría.</figcaption></figure></div>
+      </article>
+      <article class="guide-item" id="g-reglas">
+        <div class="guide-text">
+          <span class="guide-n">02</span>
+          <h3>Reglas propias</h3>
+          <p>Manda a tu carpeta los archivos cuyo nombre contenga una palabra, por ejemplo «contrato» → Contratos.</p>
+          <ol><li>Pulsa <b>Reglas propias</b>.</li><li>Escribe el texto que buscas en <b>Texto</b> y el nombre de la carpeta en <b>Carpeta</b>.</li><li>Pulsa <b>Agregar</b>. Repite para cada regla.</li><li>Pulsa <b>Guardar</b>.</li></ol>
+          <p class="note">Las reglas se revisan en orden y no importan las mayúsculas ni las tildes. Lo que no coincida con ninguna regla se ordena por su tipo, como siempre.</p>
+        </div>
+        <div class="guide-shots"><figure class="shot"><img src="guia/reglas.webp" alt="Ventana de reglas propias con dos reglas: contrato va a Contratos y factura va a Facturas" width="620" height="420" decoding="async"><figcaption>Dos reglas: «contrato» y «factura».</figcaption></figure></div>
+      </article>
+      <article class="guide-item" id="g-resumen">
+        <div class="guide-text">
+          <span class="guide-n">03</span>
+          <h3>Resumen antes de organizar</h3>
+          <p>Antes de empezar, la app te muestra un resumen para que confirmes.</p>
+          <ol><li>Pulsa <b>Iniciar organización</b>.</li><li>Lee el resumen: origen, destino, cuántos archivos, si se van a <b>copiar</b> o <b>mover</b> y el tiempo estimado.</li><li>Si todo está bien, pulsa <b>Sí</b>. Si no, pulsa <b>No</b> y cambia lo que necesites.</li></ol>
+          <p class="note">Si eliges mover, los archivos salen de la carpeta de origen. Con una licencia Pro o Premium puedes deshacerlo después.</p>
+        </div>
+        <div class="guide-shots"><figure class="shot"><img src="guia/confirmar_mover.webp" alt="Resumen de confirmación con origen, destino, número de archivos y modo mover" width="479" height="310" decoding="async"><figcaption>Resumen en modo mover.</figcaption></figure></div>
+      </article>
+      <article class="guide-item" id="g-historial">
+        <div class="guide-text">
+          <span class="guide-n">04</span>
+          <h3>Historial y deshacer <span class="pill">Pro</span></h3>
+          <p>Devuelve cada archivo a donde estaba si una organización no te gustó.</p>
+          <ol><li>Para la más reciente, pulsa <b>Deshacer última organización</b>.</li><li>Para una anterior, pulsa <b>Historial</b>, selecciónala en la lista y pulsa <b>Deshacer la seleccionada</b>.</li></ol>
+          <p class="note">El historial guarda tus últimas organizaciones con fecha, modo, origen y destino.</p>
+        </div>
+        <div class="guide-shots"><figure class="shot"><img src="guia/historial.webp" alt="Ventana de historial con dos organizaciones y el botón Deshacer la seleccionada" width="860" height="360" decoding="async"><figcaption>Historial con dos organizaciones.</figcaption></figure></div>
+      </article>
+      <article class="guide-item" id="g-vigilar">
+        <div class="guide-text">
+          <span class="guide-n">05</span>
+          <h3>Carpeta vigilada <span class="pill">Premium</span></h3>
+          <p>Deja una carpeta como Descargas vigilada y los archivos nuevos se ordenan solos.</p>
+          <ol><li>Elige como origen la carpeta que quieres vigilar y el destino.</li><li>Pulsa <b>Vigilar carpeta</b> y confirma con <b>Sí</b>.</li><li>El botón cambia a <b>Vigilar carpeta: sí</b>. Cada minuto la app ordena los archivos nuevos.</li><li>Para apagarla, vuelve a pulsar el mismo botón.</li></ol>
+          <p class="note">La app espera 2 minutos a que cada archivo termine de descargarse. Cada organización automática queda en el historial y se puede deshacer.</p>
+        </div>
+        <div class="guide-shots"><figure class="shot"><img src="guia/vigilancia.webp" alt="Aviso de confirmación para vigilar la carpeta Descargas" width="486" height="238" decoding="async"><figcaption>Confirmación antes de vigilar.</figcaption></figure></div>
+      </article>
+      <article class="guide-item" id="g-facturas">
+        <div class="guide-text">
+          <span class="guide-n">06</span>
+          <h3>Lector de facturas</h3>
+          <p>Lee PDF, fotos y facturas electrónicas de la DIAN (XML o .zip) y deja los datos en una tabla.</p>
+          <ol><li>Pulsa <b>Seleccionar facturas</b> o <b>Analizar carpeta</b>.</li><li>Revisa la tabla. En <b>Dígito NIT</b>, «válido» significa que el NIT cuadra; «revisar» y la fila en naranja indican que conviene comprobarlo.</li><li>Haz doble clic en una fila para ver de dónde salió el dato, corregir lo que haga falta y pulsar <b>Guardar cambios</b>.</li><li>Pulsa <b>Exportar Excel</b> o <b>Exportar CSV</b>.</li></ol>
+          <p class="note">Todo se procesa en tu equipo: tus facturas no se suben a internet.</p>
+        </div>
+        <div class="guide-shots"><figure class="shot"><img src="guia/facturas.webp" alt="Tabla del extractor de facturas con tres facturas leídas, una marcada para revisar" width="920" height="286" decoding="async"><figcaption>Tres facturas leídas; la naranja tiene el NIT por revisar.</figcaption></figure><figure class="shot"><img src="guia/editar_factura.webp" alt="Ventana para corregir los datos de una factura electrónica DIAN" width="760" height="520" decoding="async"><figcaption>Doble clic en una fila para corregirla.</figcaption></figure></div>
+      </article>
+      <article class="guide-item" id="g-version">
+        <div class="guide-text">
+          <span class="guide-n">07</span>
+          <h3>Aviso de versión nueva</h3>
+          <p>Cuando sale una versión nueva, la app te avisa en el registro de actividad.</p>
+          <ol><li>Busca el aviso en el <b>Registro de actividad</b>.</li><li>Haz clic en <b>Descárgala en la página de FileSync Pro</b>: te trae a esta página.</li><li>Descarga el instalador de tu equipo e instálalo encima. Tu licencia y tus ajustes se conservan.</li></ol>
+          
+        </div>
+        <div class="guide-shots"><figure class="shot"><img src="guia/aviso.webp" alt="Registro de actividad de FileSync Pro con el aviso de versión nueva y el enlace a la página" width="920" height="257" decoding="async"><figcaption>El aviso y su enlace, al final del registro. El número de versión es de ejemplo.</figcaption></figure></div>
+      </article>
+      <p class="note center-note">¿Te quedó alguna duda? En la app pulsa <kbd>F1</kbd> o «Cómo usar», o escríbenos al WhatsApp +57 305 413 9394.</p>
     </div>
   </section>
 

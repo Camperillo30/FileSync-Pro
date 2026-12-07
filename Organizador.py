@@ -2410,7 +2410,7 @@ class ModernOrganizadorGUI(tk.Tk):
                 f"y {demo['invoices_left']} de {DEMO_FACTURAS} facturas | {self._texto_tiempo_demo(demo)}"
             )
         elif state.get("subscription_email"):
-            text = f"Compra en proceso | Licencia {self._nombre_plan(self._plan_code_activo())}"
+            text = f"Compra en proceso | {self._nombre_plan(self._plan_code_activo())}"
         elif self.license_manager.demo_info()["status"] == "exhausted":
             text = "Tu demo terminó | Compra una licencia para seguir usando la app"
             if (
