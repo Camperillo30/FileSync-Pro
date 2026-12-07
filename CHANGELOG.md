@@ -1,7 +1,8 @@
 # Cambios
 
-## Sin publicar
+## 3.3.1
 
+- Corrige el nombre de la empresa en el pie de la app: «S.C.A Solutions».
 - Licencias: se retiró el esquema viejo de firma con secreto compartido. Make solo envía `rsa_sig`, la app solo acepta RSA y los builds exigen la clave pública. Las pruebas firman con una llave RSA de prueba, sin depender de `cryptography`.
 - Código: las licencias (`LicenseManager`, `MakeCodeLicenseClient`, demo y modo desarrollador) pasan a `filesync_core/licencias.py`. `Organizador.py` baja de 6.126 a unas 5.000 líneas y las reexporta, así que nada cambia para el usuario. 161 pruebas.
 

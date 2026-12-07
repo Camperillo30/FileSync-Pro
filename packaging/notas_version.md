@@ -15,7 +15,12 @@
 
 La app incluye una **demo gratis** de 24 horas. Para seguir usándola, compra una licencia desde el botón *Comprar licencia* dentro de la app.
 
-### Novedades
+### Novedades de la 3.3.1
+
+- Corrige el nombre de la empresa en el pie de la app: **S.C.A Solutions**.
+- Activación de licencias solo con firma digital RSA: más difícil de falsificar. No tienes que hacer nada; tu licencia sigue igual.
+
+### Novedades de la 3.3
 
 - **Más seguridad para tus archivos:** la app ya no deja organizar carpetas del sistema, de programas ni tu carpeta de usuario completa; no renombra lo que ya estaba ordenado; un archivo con problemas no detiene la organización, y deshacer funciona incluso después de un apagón.
 - **Facturas electrónicas DIAN:** el XML (o el .zip) se lee exacto, sin OCR. Dígito de verificación del NIT, corrección manual de campos y exportación a **Excel**.

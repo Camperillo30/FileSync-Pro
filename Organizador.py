@@ -402,13 +402,13 @@ def load_json_object_env(name: str):
 
 # --- Constantes globales de la app (nombre, planes, precios, regex, etc.) ---
 
-APP_VERSION = "3.3.0"
+APP_VERSION = "3.3.1"
 # Publicaciones de la app (para el aviso de versión nueva). La API pública de
 # GitHub permite 60 consultas por hora sin cuenta; la app consulta una vez al día.
 GITHUB_REPO = "Camperillo30/FileSync-Pro"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=5"
 GITHUB_RELEASES_PAGE = f"https://github.com/{GITHUB_REPO}/releases"
-APP_AUTHOR = "S.C.A Soutions"
+APP_AUTHOR = "S.C.A Solutions"
 # Por encima de esta cantidad de archivos, la confirmación pide revisar el
 # origen con un aviso destacado (una carpeta equivocada se nota antes).
 UMBRAL_CORRIDA_GRANDE = 5000
