@@ -4922,7 +4922,12 @@ class ModernOrganizadorGUI(tk.Tk):
             )
             with request.urlopen(req, timeout=8) as respuesta:  # nosec B310 - URL https fija (GITHUB_RELEASES_API)
                 versiones = json.loads(respuesta.read().decode("utf-8"))
-            publicadas = [v for v in versiones if isinstance(v, dict) and not v.get("draft") and v.get("tag_name")]
+            # Las versiones de prueba (etiquetas con guion, p. ej. v3.4.0-dev) no se anuncian a los clientes.
+            publicadas = [
+                v for v in versiones
+                if isinstance(v, dict) and v.get("tag_name") and not v.get("draft") and not v.get("prerelease")
+                and "-" not in str(v["tag_name"])
+            ]
             return max((self._version_tupla(v["tag_name"]), v["tag_name"]) for v in publicadas) if publicadas else None
 
         def listo(resultado):

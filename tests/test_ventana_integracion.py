@@ -234,7 +234,10 @@ def test_aviso_de_version_nueva(app, monkeypatch):
     import json as _json
 
     monkeypatch.setenv("FILESYNC_PRO_UPDATE_CHECK", "1")
-    respuesta = _json.dumps([{"tag_name": "v9.0.0", "prerelease": True, "draft": False},
+    # Solo cuenta la versión normal: las de prueba (prerelease o con guion) y los borradores no se anuncian.
+    respuesta = _json.dumps([{"tag_name": "v9.0.0", "prerelease": False, "draft": False},
+                             {"tag_name": "v10.0.0", "prerelease": True, "draft": False},
+                             {"tag_name": "v11.0.0-dev", "prerelease": False, "draft": False},
                              {"tag_name": "v99.0.0", "draft": True}]).encode()
 
     class Respuesta(io.BytesIO):
