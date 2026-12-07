@@ -1,6 +1,6 @@
 # Cambios
 
-## Sin publicar
+## 3.3.2
 
 - El aviso de versión nueva trae un enlace que se puede pulsar y lleva a la página web de FileSync Pro (sección de descargas).
 - Las versiones de prueba (etiquetas con guion) ya no se anuncian a los clientes.

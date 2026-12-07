@@ -15,6 +15,10 @@
 
 La app incluye una **demo gratis** de 24 horas. Para seguir usándola, compra una licencia desde el botón *Comprar licencia* dentro de la app.
 
+### Novedades de la 3.3.2
+
+- El aviso de versión nueva trae un enlace que se puede pulsar y te lleva directo a la página de descargas de FileSync Pro.
+
 ### Novedades de la 3.3.1
 
 - Corrige el nombre de la empresa en el pie de la app: **S.C.A Solutions**.

@@ -402,7 +402,7 @@ def load_json_object_env(name: str):
 
 # --- Constantes globales de la app (nombre, planes, precios, regex, etc.) ---
 
-APP_VERSION = "3.3.1"
+APP_VERSION = "3.3.2"
 # Publicaciones de la app (para el aviso de versión nueva). La API pública de
 # GitHub permite 60 consultas por hora sin cuenta; la app consulta una vez al día.
 GITHUB_REPO = "Camperillo30/FileSync-Pro"
