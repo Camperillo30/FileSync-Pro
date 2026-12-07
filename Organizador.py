@@ -407,7 +407,8 @@ APP_VERSION = "3.3.1"
 # GitHub permite 60 consultas por hora sin cuenta; la app consulta una vez al día.
 GITHUB_REPO = "Camperillo30/FileSync-Pro"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=5"
-GITHUB_RELEASES_PAGE = f"https://github.com/{GITHUB_REPO}/releases"
+# Página web de FileSync Pro: a ella lleva el aviso de versión nueva (#demo = sección de descargas).
+WEB_DESCARGAS_URL = "https://claude.ai/artifact/7Pc89QFJihBon8PRmTnSno#demo"
 APP_AUTHOR = "S.C.A Solutions"
 # Por encima de esta cantidad de archivos, la confirmación pide revisar el
 # origen con un aviso destacado (una carpeta equivocada se nota antes).
@@ -2830,6 +2831,20 @@ class ModernOrganizadorGUI(tk.Tk):
             self.texto_log.tag_add(tipo, "end-2l linestart", "end-2l lineend")
         self.texto_log.see(tk.END)
 
+    def log_enlace(self, texto, url):
+        """Agrega al registro una línea con un enlace que se abre en el navegador al pulsarlo."""
+        self._enlaces_log = self.__dict__.get("_enlaces_log", 0) + 1
+        etiqueta = f"enlace{self._enlaces_log}"
+        self.texto_log.insert(tk.END, "           ")
+        self.texto_log.insert(tk.END, texto, (etiqueta, "enlace"))
+        self.texto_log.insert(tk.END, "\n")
+        self.texto_log.tag_configure("enlace", foreground=self._paleta().get("accent", "#2f6fdf"), underline=True)
+        self.texto_log.tag_bind(etiqueta, "<Button-1>", lambda _e: webbrowser.open(url))
+        self.texto_log.tag_bind(etiqueta, "<Enter>", lambda _e: self.texto_log.configure(cursor="hand2"))
+        self.texto_log.tag_bind(etiqueta, "<Leave>", lambda _e: self.texto_log.configure(cursor=""))
+        self.texto_log.see(tk.END)
+        LOGGER.info("%s: %s", texto, url)
+
     def limpiar_log(self):
         """Borra todo el contenido del panel de registro."""
         self.texto_log.delete("1.0", tk.END)
@@ -4933,10 +4948,8 @@ class ModernOrganizadorGUI(tk.Tk):
         def listo(resultado):
             if resultado and resultado[0] > self._version_tupla(APP_VERSION):
                 self._version_nueva = resultado[1]
-                self.log(
-                    f"Hay una versión nueva de FileSync Pro ({resultado[1]}). Descárgala en {GITHUB_RELEASES_PAGE}",
-                    "exito",
-                )
+                self.log(f"Hay una versión nueva de FileSync Pro ({resultado[1]}).", "exito")
+                self.log_enlace("Descárgala en la página de FileSync Pro (clic aquí)", WEB_DESCARGAS_URL)
 
         self._en_segundo_plano(trabajo, listo, lambda exc: LOGGER.info("No se pudo buscar actualizaciones: %s", exc))
 

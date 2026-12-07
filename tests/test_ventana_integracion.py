@@ -248,8 +248,22 @@ def test_aviso_de_version_nueva(app, monkeypatch):
             return False
 
     monkeypatch.setattr(app.O.request, "urlopen", lambda req, timeout: Respuesta(respuesta))
+    abiertos = []
+    monkeypatch.setattr(app.O.webbrowser, "open", lambda url: abiertos.append(url))
     app._buscar_actualizacion(forzar=True)
     assert _esperar(app, lambda: app.__dict__.get("_version_nueva") == "v9.0.0")
+    # El aviso trae un enlace que se puede pulsar y lleva a la página web (sección de descargas).
+    etiqueta = next(t for t in app.texto_log.tag_names() if t.startswith("enlace") and t != "enlace")
+    inicio, fin = app.texto_log.tag_ranges(etiqueta)[:2]
+    assert "página de FileSync Pro" in app.texto_log.get(inicio, fin)
+    app.texto_log.see(inicio)
+    app.update()
+    x, y, ancho, alto = app.texto_log.bbox(inicio)
+    app.texto_log.event_generate("<Motion>", x=x + 2, y=y + alto // 2)
+    app.texto_log.event_generate("<Button-1>", x=x + 2, y=y + alto // 2)
+    app.update()
+    assert abiertos == [app.O.WEB_DESCARGAS_URL]
+    assert app.O.WEB_DESCARGAS_URL.endswith("#demo")
 
 
 def test_aviso_de_version_sin_internet_no_falla(app, monkeypatch):

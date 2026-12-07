@@ -1,5 +1,10 @@
 # Cambios
 
+## Sin publicar
+
+- El aviso de versión nueva trae un enlace que se puede pulsar y lleva a la página web de FileSync Pro (sección de descargas).
+- Las versiones de prueba (etiquetas con guion) ya no se anuncian a los clientes.
+
 ## 3.3.1
 
 - Corrige el nombre de la empresa en el pie de la app: «S.C.A Solutions».
