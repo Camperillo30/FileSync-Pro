@@ -1,6 +1,0 @@
-tesseract_cmd=C:\Users\HOME\AppData\Local\Temp\_MEI51402\tesseract\tesseract.exe
-TESSDATA_PREFIX=C:\Users\HOME\AppData\Local\Temp\_MEI51402\tesseract\tessdata
-version=5.4.0.20240606
-idiomas=eng,spa
-lectura='FACTURA 12345'
-resultado=OK

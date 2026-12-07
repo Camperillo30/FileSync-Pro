@@ -113,3 +113,6 @@ Thumbs.db
 # Claves RSA de licencias (nunca al repositorio) y respaldo local de la auditoria
 claves_licencia/
 _respaldo_original/
+
+# Resultado de la prueba manual de OCR (build.ps1 la sugiere); tiene rutas temporales del equipo.
+ocr.txt
