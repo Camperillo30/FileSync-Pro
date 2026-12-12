@@ -2,4 +2,4 @@
 pytest>=9.2.0,<10           # MIT
 ruff>=0.17.6               # MIT
 pip-audit>=2.7          # Apache-2.0
-cryptography>=51.0.0        # Apache-2.0 / BSD: pruebas de firma RSA y tools/generar_claves_licencia.py
+cryptography>=51.0.1        # Apache-2.0 / BSD: pruebas de firma RSA y tools/generar_claves_licencia.py
