@@ -27,7 +27,7 @@ FileSync Pro todavía no tiene firma de código, así que SmartScreen muestra es
 <details>
 <summary><b>Mac dice que «no se puede abrir» o que es de un desarrollador no identificado</b></summary>
 
-1. Abre el .dmg (Apple Silicon para Mac M1 o posterior, Intel para los demás) y arrastra **FileSync Pro** a la carpeta **Aplicaciones**.
+1. Abre el .dmg (solo para Mac con Apple Silicon, M1 o posterior) y arrastra **FileSync Pro** a la carpeta **Aplicaciones**.
 2. Ábrelo una vez (aparecerá el aviso) y ciérralo.
 3. Ve a **Ajustes del Sistema → Privacidad y seguridad**, baja hasta el mensaje de FileSync Pro y pulsa **Abrir de todas formas**.
 </details>
@@ -69,7 +69,7 @@ FileSync Pro todavía no tiene firma de código, así que SmartScreen muestra es
 - `tools/slim_tesseract_win.py`: adelgaza Tesseract para el `.exe`.
 - `tools/bundle_tesseract_mac.py`: mete Tesseract dentro del `.app`, con rutas reubicadas y firma.
 - `tools/probar_licencias_make.py`: prueba de punta a punta del flujo de licencias (pago simulado, correo, canje y renovación).
-- `.github/workflows/build-mac.yml`: compila la versión de Mac en GitHub Actions, para Apple Silicon e Intel.
+- `.github/workflows/build-mac.yml`: compila la versión de Mac en GitHub Actions, para Apple Silicon (desde la 3.3.3 no hay versión para Mac con Intel).
 - `.github/workflows/release.yml`: compila Windows y Mac y publica la versión en Releases al subir una etiqueta `v*`.
 - `.github/workflows/ci.yml`: en cada push corre las pruebas en Windows y Linux, `ruff` y `pip-audit` (gratis en repositorios públicos). `.github/dependabot.yml` avisa de dependencias desactualizadas.
 - `CHANGELOG.md` y `PROGRESO_MEJORAS.md`: cambios por versión y registro de la última auditoría.
@@ -115,13 +115,13 @@ Para probar el `.exe` como desarrollador existe `.\build.ps1 -Dev`. Genera `dist
 
 Si está instalado [Inno Setup](https://jrsoftware.org/isinfo.php) 6.3 o superior (`winget install JRSoftware.InnoSetup`), también genera el instalador `dist\FileSync-Pro-Setup.exe` (nombre fijo, para que el enlace de descarga no cambie) a partir de `installer/FileSyncPro.iss`. El instalador no pide permisos de administrador, crea los accesos directos y aparece en «Agregar o quitar programas». Al desinstalar no se borran la licencia ni los datos del usuario. Con `-SkipInstaller` se omite. Al terminar muestra el SHA-256 del `.exe` y del instalador.
 
-**macOS:** `bash build_mac.sh` en un Mac, o sin Mac en *Actions > Build macOS > Run workflow*. El flujo arma la configuración desde el secret de Actions `FILESYNC_PRO_RUNTIME_CONFIG`, que contiene el mismo JSON que genera `build.ps1`. Compila las versiones arm64 y x86_64, corre las pruebas y una prueba de humo de la ventana, y comprueba que el OCR incluido funciona después de desinstalar Tesseract del runner. Sin firma de Apple, el primer arranque se aprueba a mano en *Ajustes del Sistema > Privacidad y seguridad > Abrir igualmente*.
+**macOS:** `bash build_mac.sh` en un Mac, o sin Mac en *Actions > Build macOS > Run workflow*. El flujo arma la configuración desde el secret de Actions `FILESYNC_PRO_RUNTIME_CONFIG`, que contiene el mismo JSON que genera `build.ps1`. Compila la versión arm64 (Apple Silicon), corre las pruebas y una prueba de humo de la ventana, y comprueba que el OCR incluido funciona después de desinstalar Tesseract del runner. Sin firma de Apple, el primer arranque se aprueba a mano en *Ajustes del Sistema > Privacidad y seguridad > Abrir igualmente*.
 
 Para comprobar el OCR de un ejecutable ya compilado: `--ocr-selftest` (debe terminar en `resultado=OK`).
 
 ### Publicar una versión
 
-Los botones de descarga de la web apuntan a `https://github.com/Camperillo30/FileSync-Pro/releases/latest/download/<archivo>`, que siempre lleva a la última versión publicada (las *pre-release* no cuentan como "última"). Los nombres de archivo son fijos: `FileSync-Pro-Setup.exe`, `FileSync-Pro-macOS-AppleSilicon.dmg` y `FileSync-Pro-macOS-Intel.dmg`.
+Los botones de descarga de la web apuntan a `https://github.com/Camperillo30/FileSync-Pro/releases/latest/download/<archivo>`, que siempre lleva a la última versión publicada (las *pre-release* no cuentan como "última"). Los nombres de archivo son fijos: `FileSync-Pro-Setup.exe` y `FileSync-Pro-macOS-AppleSilicon.dmg`.
 
 1. Sube `APP_VERSION` en `Organizador.py` (por ejemplo a `3.2.0`) y haz *Commit and Push* en PyCharm.
 2. Crea la etiqueta en PyCharm (*Git > New Tag*): `v3.2.0` para una versión definitiva, o `v3.2.0-beta` (con guion) para una pre-release.
@@ -132,9 +132,9 @@ GitHub publica la versión solo. Si la etiqueta no coincide con `APP_VERSION`, s
 El flujo `.github/workflows/release.yml` compila en los servidores de GitHub, sin necesitar tu PC:
 
 - **Windows** (`windows-latest`): corre el mismo `build.ps1`, prueba el OCR del `.exe` e instala y desinstala el instalador en silencio.
-- **Mac** (arm64 e Intel): reutiliza *Build macOS*.
+- **Mac** (Apple Silicon): reutiliza *Build macOS*.
 
-Después publica `v<versión>` con los tres archivos y las notas de `packaging/notas_version.md`, que se pueden editar luego en *Releases*. Si la versión ya existía, reemplaza sus archivos.
+Después publica `v<versión>` con los dos archivos y las notas de `packaging/notas_version.md`, que se pueden editar luego en *Releases*. Si la versión ya existía, reemplaza sus archivos.
 
 ### Firma de código
 
