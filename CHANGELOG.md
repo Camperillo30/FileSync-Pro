@@ -1,5 +1,9 @@
 # Cambios
 
+## 3.3.3
+
+- Seguridad: la URL del webhook de canje de Make lleva una clave (`app_key`) y el escenario rechaza las peticiones sin ella. La URL sigue llegando por `FILESYNC_PRO_RUNTIME_CONFIG`; no cambia el código.
+
 ## 3.3.2
 
 - El aviso de versión nueva trae un enlace que se puede pulsar y lleva a la página web de FileSync Pro (sección de descargas).
