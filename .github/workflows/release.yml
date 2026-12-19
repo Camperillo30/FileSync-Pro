@@ -1,10 +1,9 @@
 name: Publicar versión
 
 # Compila FileSync Pro para Windows y para Mac en los servidores de GitHub y publica la versión en
-# Releases con tres archivos de nombre fijo:
+# Releases con dos archivos de nombre fijo (desde la 3.3.3 no hay versión para Mac con Intel):
 #   FileSync-Pro-Setup.exe                 (Windows 10/11, instalador)
 #   FileSync-Pro-macOS-AppleSilicon.dmg    (Mac M1 o posterior)
-#   FileSync-Pro-macOS-Intel.dmg           (Mac Intel)
 # La versión sale de APP_VERSION en Organizador.py (etiqueta v<versión>).
 # Se ejecuta de dos formas:
 #   - Al subir una etiqueta desde PyCharm (Git > New Tag y Push con "Push tags"):
@@ -171,7 +170,6 @@ jobs:
           mkdir -p subir
           cp artefactos/FileSync-Pro-Windows/FileSync-Pro-Setup.exe subir/FileSync-Pro-Setup.exe
           cp artefactos/FileSync-Pro-macOS-arm64/FileSync-Pro-macOS.dmg subir/FileSync-Pro-macOS-AppleSilicon.dmg
-          cp artefactos/FileSync-Pro-macOS-x86_64/FileSync-Pro-macOS.dmg subir/FileSync-Pro-macOS-Intel.dmg
           ls -la subir
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "La versión $TAG ya existe: se reemplazan sus archivos."

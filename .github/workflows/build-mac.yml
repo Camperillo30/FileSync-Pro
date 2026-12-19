@@ -3,9 +3,9 @@
       # Compila FileSync Pro para Mac en los servidores de GitHub (no hace falta tener un Mac).
       # Se ejecuta a mano (Actions > Build macOS > Run workflow) para probar la versión de Mac.
       # "Publicar versión" (release.yml) lo reutiliza para armar la versión que se publica en Releases.
-      # Genera dos versiones porque PyInstaller no compila para otra arquitectura:
-      #   - arm64  -> Macs con Apple Silicon (M1 o posterior)
-      #   - x86_64 -> Macs con Intel
+      # Genera solo la versión arm64 (Macs con Apple Silicon, M1 o posterior). Desde la 3.3.3 ya no hay
+      # versión para Mac con Intel: Homebrew dejó de dar paquetes para Intel y compilar Tesseract desde
+      # cero pasaba el límite de tiempo (y GitHub retira los runners Intel en 2027).
       # Cada versión lleva dentro su propio Tesseract OCR (el de Homebrew de ese runner, con sus bibliotecas
       # reubicadas por tools/bundle_tesseract_mac.py), y al final se comprueba que funciona sin Homebrew.
       on:
@@ -20,8 +20,6 @@
               include:
                 - runner: macos-latest
                   arch: arm64
-                - runner: macos-15-intel
-                  arch: x86_64
           runs-on: ${{ matrix.runner }}
           timeout-minutes: 30
           steps:
