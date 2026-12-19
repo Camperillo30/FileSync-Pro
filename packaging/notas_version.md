@@ -4,9 +4,8 @@
 | --- | --- |
 | **Windows 10 u 11** | `FileSync-Pro-Setup.exe` |
 | **Mac con Apple Silicon** (M1, M2, M3, M4…) | `FileSync-Pro-macOS-AppleSilicon.dmg` |
-| **Mac con Intel** | `FileSync-Pro-macOS-Intel.dmg` |
 
-¿No sabes qué Mac tienes? Menú Apple  → *Acerca de este Mac*: si dice "Chip Apple", es Apple Silicon; si dice "Procesador Intel", es Intel.
+La versión de Mac es solo para Mac con Apple Silicon. ¿No sabes qué Mac tienes? Menú Apple  → *Acerca de este Mac*: si dice "Chip Apple", sirve. Desde la 3.3.3 ya no hay versión para Mac con Intel.
 
 ### Instalar
 
@@ -17,6 +16,7 @@ La app incluye una **demo gratis** de 24 horas. Para seguir usándola, compra un
 
 ### Novedades de la 3.3.3
 
+- **Mac con Intel:** desde esta versión ya no hay versión para Mac con Intel; solo Windows y Mac con Apple Silicon.
 - **Activación de licencias y demo más protegidas:** la conexión con el servicio de activación ahora va identificada, para bloquear peticiones automáticas que no vienen de la app. Si tienes una versión anterior, actualiza a esta para poder activar tu licencia o la demo.
 
 ### Novedades de la 3.3.2
