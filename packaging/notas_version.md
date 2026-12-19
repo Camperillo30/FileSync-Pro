@@ -15,6 +15,10 @@
 
 La app incluye una **demo gratis** de 24 horas. Para seguir usándola, compra una licencia desde el botón *Comprar licencia* dentro de la app.
 
+### Novedades de la 3.3.3
+
+- **Activación de licencias y demo más protegidas:** la conexión con el servicio de activación ahora va identificada, para bloquear peticiones automáticas que no vienen de la app. Si tienes una versión anterior, actualiza a esta para poder activar tu licencia o la demo.
+
 ### Novedades de la 3.3.2
 
 - El aviso de versión nueva trae un enlace que se puede pulsar y te lleva directo a la página de descargas de FileSync Pro.
