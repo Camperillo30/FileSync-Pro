@@ -1,11 +1,12 @@
 # Cambios
 
-## 3.4.0 (sin publicar)
+## 3.4.0
 
 - Licencias anuales: Básica $189.000, Pro $339.000 y Premium $599.000, por 365 días. «Comprar licencia» muestra el selector Mensual / Anual cuando hay links anuales configurados (`basica_anual`, `pro_anual`, `premium_anual`).
 - «Perdí mi código» en «Verificar licencia»: reenvía el mismo código al correo de la compra. Los equipos activados no cambian.
 - Corrige: abrir el pago de una renovación bloqueaba la licencia vigente hasta volver a verificarla.
 - Los avisos de vencimiento ya no dicen «30 días».
+- CI: pip-audit ignora CVE-2026-137940 de Pillow (ImageMath, que la app no usa) hasta que haya una versión corregida en PyPI.
 
 ## 3.3.3
 

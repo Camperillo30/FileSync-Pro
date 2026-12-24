@@ -14,6 +14,12 @@ La versión de Mac es solo para Mac con Apple Silicon. ¿No sabes qué Mac tiene
 
 La app incluye una **demo gratis** de 24 horas. Para seguir usándola, compra una licencia desde el botón *Comprar licencia* dentro de la app.
 
+### Novedades de la 3.4
+
+- **Licencias anuales:** al comprar puedes elegir entre pago mensual y pago anual (365 días). Si renuevas antes de que venza, el tiempo nuevo se suma al que te queda.
+- **¿Perdiste tu código?** En *Verificar licencia* está el botón *Perdí mi código*: te lo reenviamos al correo de la compra, sin afectar los equipos que ya activaste.
+- **Corrección:** abrir el pago de una renovación ya no bloquea la licencia que tienes vigente.
+
 ### Novedades de la 3.3.3
 
 - **Mac con Intel:** desde esta versión ya no hay versión para Mac con Intel; solo Windows y Mac con Apple Silicon.
