@@ -752,7 +752,18 @@ class LicenseManager:
     def remember_pending_subscription(self, email, plan_code, subscription_id=""):
         """Guarda localmente que el usuario inició una compra (correo y
         plan elegidos) mientras se espera la confirmación del pago, para
-        poder retomar la verificación aunque cierre y reabra la app."""
+        poder retomar la verificación aunque cierre y reabra la app.
+
+        Con una licencia vigente no cambia nada: es una renovación o un cambio de
+        licencia, y borrar la fecha o el plan bloquearía la que ya está pagada
+        (la respuesta firmada dejaría de coincidir). El pago nuevo se ve al
+        volver a consultar a Make."""
+        if (
+            self.state.get("status") == "active"
+            and self.state.get("license_key")
+            and not self.is_subscription_expired()
+        ):
+            return
         self.state.update(
             {
                 "subscription_email": email,
@@ -804,8 +815,12 @@ class MakeCodeLicenseClient:
        privada del servidor de firmas (Apps Script). La app la verifica con la
        clave pública antes de creer la respuesta.
 
-    Renovación: cada pago nuevo del mismo correo actualiza `created_at` en el
-    data store (Make). La licencia vence 30 días después de `created_at`. La app
+    Duración: `meses` vale 1 en una licencia mensual (30 días) y 12 en una anual
+    (365 días), contados desde `created_at` (ver `expiration_from`).
+
+    Renovación: con cada pago nuevo del mismo correo, Make suma los meses pagados
+    a los que ya tenía, así que renovar antes de vencer no pierde días. Si cambia
+    de licencia, Make convierte el tiempo restante a su valor en la nueva. La app
     solo vuelve a preguntar a Make cuando faltan `RENEWAL_WINDOW_DAYS` días o
     menos (o ya venció), y no más de una vez cada `MIN_RECHECK_HOURS` horas:
     cada consulta gasta operaciones del plan de Make, así que no se consulta
@@ -820,6 +835,7 @@ class MakeCodeLicenseClient:
     # "CipherVault - Canje de codigo" de Make; este valor solo se usa en los textos de la app.
     MAX_EQUIPOS = 3
     SUBSCRIPTION_DAYS = 30  # Días de licencia por cada "mes" pagado.
+    YEAR_EXTRA_DAYS = 5  # Días extra por cada 12 meses: así un año son 365 días y no 360.
     RENEWAL_WINDOW_DAYS = 2  # Desde cuántos días antes de vencer se empieza a consultar.
     MIN_RECHECK_HOURS = 12  # Mínimo entre dos consultas automáticas.
     # Make guarda `created_at` en hora de Bogotá (UTC-5, Colombia no tiene horario de verano).
@@ -950,7 +966,9 @@ class MakeCodeLicenseClient:
     @classmethod
     def expiration_from(cls, created_at, meses):
         """Fecha de vencimiento (ISO con zona horaria) a partir de `created_at`
-        (hora de Bogotá, texto "AAAA-MM-DDTHH:MM:SS") y de los meses pagados.
+        (hora de Bogotá, texto "AAAA-MM-DDTHH:MM:SS") y de los meses pagados:
+        30 días por mes, y 365 por cada 12 meses. El escenario de pagos de Make
+        usa la misma fórmula (`meses * 30 + floor(meses / 12) * 5`).
         Devuelve "" si la fecha no se puede interpretar."""
         try:
             created = dt.datetime.strptime(str(created_at).strip()[:19], "%Y-%m-%dT%H:%M:%S")
@@ -960,7 +978,8 @@ class MakeCodeLicenseClient:
             months = max(int(float(str(meses).strip() or 1)), 1)
         except ValueError:
             months = 1
-        expires = created.replace(tzinfo=cls.SERVER_TZ) + dt.timedelta(days=cls.SUBSCRIPTION_DAYS * months)
+        days = cls.SUBSCRIPTION_DAYS * months + cls.YEAR_EXTRA_DAYS * (months // 12)
+        expires = created.replace(tzinfo=cls.SERVER_TZ) + dt.timedelta(days=days)
         return expires.isoformat()
 
     # --- comunicación con Make ---
@@ -1071,6 +1090,37 @@ class MakeCodeLicenseClient:
         if not self._check_signature([key, machine, nonce, status], data):
             raise LicensingError(self._BAD_SIGNATURE_MSG)
         return status
+
+    # --- recuperar un código perdido ---
+
+    RECOVERY_KEY_PREFIX = "fsmail-"
+
+    def request_code_recovery(self, email, timeout=15):
+        """Pide a Make que reenvíe el código de activación al correo de la compra.
+
+        Make solo guarda el hash del código, pero puede volver a calcularlo con la
+        referencia del pago y su clave secreta: el cliente recibe el MISMO código y
+        los equipos ya activados siguen igual. El código viaja únicamente a ese
+        correo, nunca en esta respuesta, y la respuesta es la misma exista o no una
+        compra (así nadie averigua qué correos son clientes).
+
+        Lanza `LicensingError` si no hay conexión o el servicio no lo aceptó."""
+        if not self.redeem_url:
+            raise LicensingError(self._NO_URL_MSG)
+        normalized = str(email or "").strip().lower()
+        key = self.RECOVERY_KEY_PREFIX + hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+        body = json.dumps({"v": 1, "action": "recuperar", "code_hash": key, "email": normalized}).encode("utf-8")
+        req = request.Request(
+            self.redeem_url, data=body, method="POST",
+            headers={"User-Agent": "FileSync-Pro/3", "Content-Type": "application/json"},
+        )
+        try:
+            with request.urlopen(req, timeout=timeout) as response:  # nosec B310 - solo https (ver _url_segura)
+                data = json.loads(response.read().decode("utf-8"))
+        except (error.URLError, error.HTTPError, OSError, ValueError) as exc:
+            raise LicensingError(self._CONNECTION_MSG) from exc
+        if not isinstance(data, dict) or not data.get("ok") or data.get("recuperar") != "recibido":
+            raise LicensingError(self._CONNECTION_MSG)
 
     # --- interfaz común con los otros clientes de licencias ---
 

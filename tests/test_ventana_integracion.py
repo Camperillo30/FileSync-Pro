@@ -278,3 +278,92 @@ def test_aviso_de_version_sin_internet_no_falla(app, monkeypatch):
         app.update()
         time.sleep(0.02)
     assert app.__dict__.get("_version_nueva") is None
+
+
+# --- Compra mensual/anual y código perdido ---
+
+LINKS = {f"{plan}{sufijo}": f"https://pago.example/{plan}{sufijo}"
+         for plan in ("basica", "pro", "premium") for sufijo in ("", "_anual")}
+
+
+def _textos(widget):
+    """Todos los textos visibles de un diálogo."""
+    salida = []
+    for hijo in widget.winfo_children():
+        try:
+            salida.append(str(hijo.cget("text")))
+        except tk.TclError:
+            pass
+        salida += _textos(hijo)
+    return salida
+
+
+def _boton(widget, texto):
+    for hijo in widget.winfo_children():
+        if hijo.winfo_class() in ("TButton", "TRadiobutton") and str(hijo.cget("text")) == texto:
+            return hijo
+        encontrado = _boton(hijo, texto)
+        if encontrado is not None:
+            return encontrado
+    return None
+
+
+def _con_dialogo(ventana, monkeypatch, accion):
+    """Ejecuta `accion(diálogo)` cuando la ventana se queda esperando un diálogo."""
+    def esperar(dialogo):
+        accion(dialogo)
+        if dialogo.winfo_exists():
+            dialogo.destroy()
+
+    monkeypatch.setattr(ventana, "wait_window", esperar)
+
+
+def test_selector_mensual_anual(app, monkeypatch):
+    import Organizador as O
+
+    ventana = app
+    monkeypatch.setattr(O, "SUBSCRIPTION_LINK_MAP", LINKS)
+    vistos = {}
+
+    def accion(dialogo):
+        vistos["mensual"] = " ".join(_textos(dialogo))
+        _boton(dialogo, "Licencia Pro — Mensual").invoke()
+        _boton(dialogo, "Anual").invoke()
+        vistos["anual"] = " ".join(_textos(dialogo))
+        _boton(dialogo, "Continuar").invoke()
+
+    _con_dialogo(ventana, monkeypatch, accion)
+    assert ventana._elegir_plan(ventana._sort_plan_codes(LINKS), "basica") == "pro_anual"
+    assert "$33.900 COP/mes" in vistos["mensual"] and "/año" not in vistos["mensual"]
+    assert "$339.000 COP/año (equivale a $28.250 COP/mes)" in vistos["anual"]
+    assert "gratis" not in vistos["anual"].lower()
+
+
+def test_sin_links_anuales_no_aparece_el_selector(app, monkeypatch):
+    import Organizador as O
+
+    ventana = app
+    mensuales = {k: v for k, v in LINKS.items() if not k.endswith("_anual")}
+    monkeypatch.setattr(O, "SUBSCRIPTION_LINK_MAP", mensuales)
+    vistos = []
+
+    def accion(dialogo):
+        vistos.extend(_textos(dialogo))
+        _boton(dialogo, "Continuar").invoke()
+
+    _con_dialogo(ventana, monkeypatch, accion)
+    assert ventana._elegir_plan(ventana._sort_plan_codes(mensuales), "basica") == "basica"
+    assert "Forma de pago:" not in vistos and not any("/año" in t for t in vistos)
+
+
+def test_perdi_mi_codigo_lo_pide_y_vuelve_al_dialogo(app, monkeypatch):
+    import Organizador as O
+
+    ventana = app
+    respuestas = iter([O.DialogosTema.ACCION_EXTRA, None])
+    pedidos = []
+    monkeypatch.setattr(O.DialogosTema, "askstring", lambda *a, **k: next(respuestas))
+    monkeypatch.setattr(ventana.api_client, "request_code_recovery", pedidos.append)
+    ventana._verificar_suscripcion_pendiente("cliente@example.com", "")
+    assert pedidos == ["cliente@example.com"]
+    assert next(respuestas, "fin") == "fin"

@@ -441,10 +441,12 @@ DEFAULT_SUBSCRIPTION_PLAN_CODE = os.getenv("FILESYNC_PRO_DEFAULT_PLAN_CODE", DEF
 DEFAULT_SUBSCRIPTION_LINK_MAP = {}
 SUBSCRIPTION_LINK_MAP = {**DEFAULT_SUBSCRIPTION_LINK_MAP, **load_json_object_env("WOMPI_SUBSCRIPTION_LINK_MAP")}
 # Precios de referencia solo para mostrar en pantalla (no se cobran desde aquí; el cobro real lo define Wompi).
+# OJO: Make reconoce un pago anual por su valor exacto. Si cambias un precio anual, cámbialo también en Wompi
+# y en el escenario "Proceso" de Make.
 PLAN_PRICING_COP = {
-    "basica": {"mensual": 18900},
-    "pro": {"mensual": 33900},
-    "premium": {"mensual": 59900},
+    "basica": {"mensual": 18900, "anual": 189000},
+    "pro": {"mensual": 33900, "anual": 339000},
+    "premium": {"mensual": 59900, "anual": 599000},
 }
 # Modo desarrollador, demo y clases de licencia: viven en filesync_core/licencias.py.
 # Se importan aquí, después de cargar el .env, porque ese módulo lee el entorno al importarse.
@@ -799,7 +801,7 @@ class ModernOrganizadorGUI(tk.Tk):
 
     def _plan_descriptions(self):
         """Texto descriptivo de cada plan/frecuencia disponible (qué
-        incluye + precio, con el ahorro calculado si es plan anual), para
+        incluye + precio, con su equivalente al mes si es anual), para
         mostrar en el selector de planes al comprar una licencia."""
         base_descriptions = {
             "basica": "Organización esencial por categorías. Incluye mover archivos. No incluye filtro por extensión ni eliminación de duplicados.",
@@ -811,11 +813,10 @@ class ModernOrganizadorGUI(tk.Tk):
             plan, freq = self._dividir_plan_frecuencia(plan_freq_code)
             base = base_descriptions.get(plan, "Suscripción con bloqueo automático si no se renueva.")
             precios = PLAN_PRICING_COP.get(plan, {})
-            if freq == "anual" and "anual" in precios and "mensual" in precios:
-                ahorro = precios["mensual"] * 12 - precios["anual"]
+            if freq == "anual" and "anual" in precios:
                 precio_txt = (
                     f"{self._formatear_cop(precios['anual'])}/año "
-                    f"(ahorras {self._formatear_cop(ahorro)} vs. mensual)"
+                    f"(equivale a {self._formatear_cop(precios['anual'] / 12)}/mes)"
                 )
             elif freq == "mensual" and "mensual" in precios:
                 precio_txt = f"{self._formatear_cop(precios['mensual'])}/mes"
@@ -1013,13 +1014,13 @@ class ModernOrganizadorGUI(tk.Tk):
         ttk.Button(btn_frame, text="Cancelar", command=_cancelar).pack(side=tk.RIGHT)
 
     def _iniciar_compra_plan(self, plan_code):
-        """Inicia el flujo de compra para un plan específico, saltando el selector."""
+        """Inicia el flujo de compra para una licencia específica. Solo muestra el
+        selector si esa licencia se puede pagar por mes o por año."""
         plan_links = self._plan_links()
-        clave = next(
-            (k for k in plan_links if self._dividir_plan_frecuencia(k)[0] == plan_code),
-            None,
+        claves = self._sort_plan_codes(
+            k for k in plan_links if self._dividir_plan_frecuencia(k)[0] == plan_code
         )
-        if not clave:
+        if not claves:
             self.comprar_licencia()
             return
         email = self._pedir_correo_confirmado(
@@ -1027,6 +1028,9 @@ class ModernOrganizadorGUI(tk.Tk):
             f"Escribe el correo con el que quieres renovar la licencia {self._nombre_plan(plan_code)}.",
         )
         if not email:
+            return
+        clave = claves[0] if len(claves) == 1 else self._elegir_plan(claves, claves[0])
+        if not clave:
             return
         checkout_url = plan_links[clave]
         plan_base, _ = self._dividir_plan_frecuencia(clave)
@@ -1187,10 +1191,11 @@ class ModernOrganizadorGUI(tk.Tk):
         return result["email"]
 
     def _elegir_plan(self, plan_codes, default_plan):
-        """Abre una ventana emergente con botones de opción (uno por
-        plan/frecuencia disponible, con su descripción y precio) para que
-        el usuario elija qué quiere comprar. Devuelve el código elegido, o
-        cadena vacía si se canceló."""
+        """Abre una ventana emergente con botones de opción (uno por licencia,
+        con su descripción y precio) para que el usuario elija qué quiere
+        comprar. Si hay links mensuales y anuales, arriba aparece el selector
+        "Mensual / Anual", que cambia los precios de la lista. Devuelve el
+        código elegido, o cadena vacía si se canceló."""
         dialog = tk.Toplevel(self)
         dialog.title("Elegir licencia")
         dialog.transient(self)
@@ -1219,24 +1224,48 @@ class ModernOrganizadorGUI(tk.Tk):
             font=(FONT_UI, _fs(10), "bold"),
         ).pack(anchor=tk.W, pady=(0, 10))
 
-        for plan_code in plan_codes:
-            label = etiqueta_completa(plan_code)
-            description = descriptions.get(plan_code, "Suscripción con bloqueo automático si no se renueva.")
-            option = ttk.Frame(wrapper, padding=(0, 4, 0, 8))
-            option.pack(fill=tk.X, anchor=tk.W)
-            ttk.Radiobutton(
-                option,
-                text=label,
-                value=plan_code,
-                variable=selected_plan,
-            ).pack(anchor=tk.W)
-            ttk.Label(
-                option,
-                text=description,
-                style="Subtitulo.TLabel",
-                wraplength=360,
-                justify=tk.LEFT,
-            ).pack(anchor=tk.W, padx=(24, 0), pady=(2, 0))
+        frecuencias = [
+            f for f in ("mensual", "anual") if any(self._dividir_plan_frecuencia(c)[1] == f for c in plan_codes)
+        ]
+        frecuencia = tk.StringVar(value=self._dividir_plan_frecuencia(default_plan)[1])
+        lista = ttk.Frame(wrapper)
+
+        def mostrar_opciones():
+            """Dibuja las licencias de la frecuencia elegida, conservando la licencia marcada."""
+            for hijo in lista.winfo_children():
+                hijo.destroy()
+            visibles = [c for c in plan_codes if self._dividir_plan_frecuencia(c)[1] == frecuencia.get()]
+            plan_marcado = self._dividir_plan_frecuencia(selected_plan.get())[0]
+            selected_plan.set(
+                next((c for c in visibles if self._dividir_plan_frecuencia(c)[0] == plan_marcado), visibles[0])
+            )
+            for plan_code in visibles:
+                option = ttk.Frame(lista, padding=(0, 4, 0, 8))
+                option.pack(fill=tk.X, anchor=tk.W)
+                ttk.Radiobutton(
+                    option,
+                    text=etiqueta_completa(plan_code),
+                    value=plan_code,
+                    variable=selected_plan,
+                ).pack(anchor=tk.W)
+                ttk.Label(
+                    option,
+                    text=descriptions.get(plan_code, "Suscripción con bloqueo automático si no se renueva."),
+                    style="Subtitulo.TLabel",
+                    wraplength=360,
+                    justify=tk.LEFT,
+                ).pack(anchor=tk.W, padx=(24, 0), pady=(2, 0))
+
+        if len(frecuencias) > 1:
+            selector = ttk.Frame(wrapper)
+            selector.pack(fill=tk.X, pady=(0, 8))
+            ttk.Label(selector, text="Forma de pago:").pack(side=tk.LEFT, padx=(0, 10))
+            for freq in frecuencias:
+                ttk.Radiobutton(
+                    selector, text=freq_suffix[freq], value=freq, variable=frecuencia, command=mostrar_opciones
+                ).pack(side=tk.LEFT, padx=(0, 12))
+        lista.pack(fill=tk.X)
+        mostrar_opciones()
 
         actions = ttk.Frame(wrapper)
         actions.pack(fill=tk.X, pady=(14, 0))
@@ -2508,7 +2537,8 @@ class ModernOrganizadorGUI(tk.Tk):
             DialogosTema.showwarning(
                 "Aviso de licencia",
                 f"A la {plan_name} de {email} le quedan {days_left} días.\n\n"
-                "Cuando se cumplan los 30 días sin renovar, se bloquearán las funciones de esa licencia.",
+                "Si no la renuevas antes de esa fecha, se bloquearán las funciones de la licencia. "
+                "Si pagas antes, el tiempo nuevo se suma al que te queda.",
             )
             return
 
@@ -3229,6 +3259,10 @@ class ModernOrganizadorGUI(tk.Tk):
             return
 
         checkout_url = plan_links[plan_code]
+        ya_tiene_codigo = (
+            bool(self.license_manager.state.get("license_key"))
+            and self.license_manager.state.get("email", "").strip().lower() == email.strip().lower()
+        )
         self.license_manager.remember_pending_subscription(email, plan_base)
         self.actualizar_estado_licencia()
         self.log(f"Link de pago listo para {email}. Licencia {plan_code}.", "info")
@@ -3238,8 +3272,13 @@ class ModernOrganizadorGUI(tk.Tk):
                 "Suscripción iniciada",
                 "Se abrió Wompi en tu navegador.\n\n"
                 "Usa el mismo correo que acabas de escribir para completar tu compra.\n\n"
-                "Cuando termines, te llegará un correo con tu código de activación (revisa también spam).\n\n"
-                "Luego vuelve a la app, haz clic en \"Verificar licencia\", escribe ese mismo correo y pega el código.",
+                + (
+                    "Sigues con el mismo código: no recibirás uno nuevo.\n\n"
+                    "Unos minutos después de pagar, vuelve a la app y haz clic en \"Verificar licencia\"."
+                    if ya_tiene_codigo
+                    else "Cuando termines, te llegará un correo con tu código de activación (revisa también spam).\n\n"
+                    "Luego vuelve a la app, haz clic en \"Verificar licencia\", escribe ese mismo correo y pega el código."
+                ),
             )
 
     def verificar_licencia(self):
@@ -3251,7 +3290,7 @@ class ModernOrganizadorGUI(tk.Tk):
           correo (`_verificar_suscripcion_pendiente`), y lo canjea en Make.
         - Ya hay una licencia guardada: la revalida contra Make (siempre,
           porque es una acción manual del usuario) y actualiza el estado.
-          Si ya venció, avisa que basta pagar el siguiente mes con el mismo
+          Si ya venció, avisa que basta pagar de nuevo con el mismo
           correo: Make renueva la misma licencia sin código nuevo.
         """
         access_mode = self.license_manager.local_unrestricted_access_mode()
@@ -3304,7 +3343,7 @@ class ModernOrganizadorGUI(tk.Tk):
                 DialogosTema.showwarning(
                     "Licencia vencida",
                     "Tu licencia venció y todavía no vemos un pago nuevo.\n\n"
-                    "Paga el siguiente mes en Wompi con el mismo correo (no recibirás un código nuevo): "
+                    "Renueva en Wompi con el mismo correo (no recibirás un código nuevo): "
                     "la licencia se renueva sola. Vuelve a pulsar \"Verificar licencia\" unos minutos después de pagar.",
                 )
                 return
@@ -3366,12 +3405,17 @@ class ModernOrganizadorGUI(tk.Tk):
             )
             return
 
-        activation_code = DialogosTema.askstring(
-            "Activar licencia",
-            "Pega el código de activación que te enviamos por correo tras confirmar tu pago.\n\n"
-            f"Puedes usarlo en hasta {MakeCodeLicenseClient.MAX_EQUIPOS} equipos.",
-            parent=self,
-        )
+        while True:
+            activation_code = DialogosTema.askstring(
+                "Activar licencia",
+                "Pega el código de activación que te enviamos por correo tras confirmar tu pago.\n\n"
+                f"Puedes usarlo en hasta {MakeCodeLicenseClient.MAX_EQUIPOS} equipos.",
+                parent=self,
+                accion_extra="Perdí mi código",
+            )
+            if activation_code is not DialogosTema.ACCION_EXTRA:
+                break
+            self._recuperar_codigo(email)
         if not activation_code:
             return
         try:
@@ -3385,6 +3429,23 @@ class ModernOrganizadorGUI(tk.Tk):
         self.actualizar_estado_licencia()
         self._mostrar_avisos_licencia()
         DialogosTema.showinfo("Licencia activada", "La licencia fue activada correctamente en este equipo.")
+
+    def _recuperar_codigo(self, email):
+        """Botón "Perdí mi código": pide a Make que reenvíe el código al correo de
+        la compra (ver `MakeCodeLicenseClient.request_code_recovery`)."""
+        try:
+            self.api_client.request_code_recovery(email)
+        except LicensingError as exc:
+            DialogosTema.showerror("No fue posible pedir el código", str(exc))
+            return
+        self.log("Se pidió el reenvío del código de activación.", "info")
+        DialogosTema.showinfo(
+            "Revisa tu correo",
+            f"Si {email} tiene una licencia de FileSync Pro, le enviamos el código en los próximos minutos "
+            "(revisa también spam).\n\n"
+            "Es el mismo código de siempre: los equipos que ya activaste siguen igual.\n\n"
+            "Si no llega, revisa que sea el correo con el que pagaste. Espera 10 minutos antes de pedirlo otra vez.",
+        )
 
     def _asegurar_acceso(self):
         """Comprobación de guardia usada al inicio de las acciones que

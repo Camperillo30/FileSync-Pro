@@ -30,6 +30,7 @@ class FakeMake:
     def __init__(self):
         self.store = {}
         self.requests = 0
+        self.recuperaciones = []
         self.tamper_signature = False
         self.server = None
 
@@ -41,6 +42,9 @@ class FakeMake:
 
     def handle(self, payload):
         self.requests += 1
+        if payload.get("action") == "recuperar":
+            self.recuperaciones.append(payload)
+            return {"ok": True, "recuperar": "recibido"}
         key, machine, nonce = payload.get("code_hash"), payload.get("machine", ""), payload.get("nonce", "")
         record = self.store.get(key)
         if record is None or not machine:
@@ -242,3 +246,86 @@ def test_expiration_handles_bad_input(licenses):
     assert cls.expiration_from("no es fecha", 1) == ""
     assert cls.expiration_from("2026-10-02T18:00:00", "x") == "2026-11-01T18:00:00-05:00"
     assert cls.expiration_from("2026-10-02T18:00:00", 2) == "2026-12-01T18:00:00-05:00"
+
+
+# --- Licencia anual, renovaciones y recuperación del código ---
+
+
+@pytest.mark.parametrize(
+    ("meses", "dias"),
+    [(1, 30), (2, 60), (11, 330), (12, 365), (13, 395), (24, 730), ("12", 365), ("", 30)],
+)
+def test_duracion_segun_meses_pagados(licenses, meses, dias):
+    vence = licenses.MakeCodeLicenseClient.expiration_from("2026-12-24T10:00:00", meses)
+    inicio = dt.datetime.fromisoformat("2026-12-24T10:00:00-05:00")
+    assert dt.datetime.fromisoformat(vence) - inicio == dt.timedelta(days=dias)
+
+
+def test_licencia_anual_se_activa_por_365_dias(licenses, make):
+    make.add_license(CODE, EMAIL, plan="fs-pro", created_at="2026-12-24T10:00:00", meses=12)
+    result = _client(licenses, make).activate_license(EMAIL, CODE, MACHINE_A)
+    assert result["plan_code"] == "pro"
+    assert result["next_payment_date"] == "2027-12-24T10:00:00-05:00"
+    estado = {
+        "email": EMAIL, "license_key": result["license_key"],
+        "subscription_plan_code": "pro", "subscription_expires_at": result["next_payment_date"],
+    }
+    assert _client(licenses, make).verify_proof(result["proof"], estado, MACHINE_A)
+
+
+def _manager(licenses, tmp_path, monkeypatch):
+    from filesync_core import licencias
+
+    monkeypatch.setattr(licencias, "get_app_storage_dir", lambda: tmp_path)
+    monkeypatch.setattr(licenses.LicenseManager, "_ruta_respaldo_demo_mac", lambda self: tmp_path / "demo")
+    return licenses.LicenseManager()
+
+
+def test_iniciar_una_renovacion_no_bloquea_la_licencia_vigente(licenses, tmp_path, monkeypatch):
+    manager = _manager(licenses, tmp_path, monkeypatch)
+    vence = (dt.datetime.now(dt.UTC) + dt.timedelta(days=200)).isoformat()
+    manager.activate_local(EMAIL, "h:x", subscription_plan_code="basica", subscription_expires_at=vence)
+    manager.remember_pending_subscription(EMAIL, "premium")
+    assert manager.state["subscription_plan_code"] == "basica"
+    assert manager.state["subscription_expires_at"] == vence
+
+
+def test_compra_con_licencia_vencida_queda_pendiente(licenses, tmp_path, monkeypatch):
+    manager = _manager(licenses, tmp_path, monkeypatch)
+    vencio = (dt.datetime.now(dt.UTC) - dt.timedelta(days=1)).isoformat()
+    manager.activate_local(EMAIL, "h:x", subscription_plan_code="basica", subscription_expires_at=vencio)
+    manager.remember_pending_subscription(EMAIL, "pro")
+    assert manager.state["subscription_status"] == "pending"
+    assert manager.state["subscription_plan_code"] == "pro"
+
+
+def test_cupo_mensual_se_reinicia_cada_mes_con_licencia_anual(licenses, tmp_path, monkeypatch):
+    manager = _manager(licenses, tmp_path, monkeypatch)
+    vence = (dt.datetime.now(dt.UTC) + dt.timedelta(days=365)).isoformat()
+    manager.activate_local(EMAIL, "h:x", subscription_plan_code="basica", subscription_expires_at=vence)
+    basica = licenses.PLAN_FEATURES["basica"]
+    for periodo in ("2027-01", "2027-02", "2028-01"):
+        monkeypatch.setattr(manager, "_current_usage_period", lambda p=periodo: p)
+        assert manager.get_monthly_usage_info("basica", basica)["remaining"] == 3
+        for _ in range(3):
+            manager.register_monthly_use("basica", basica)
+        assert manager.get_monthly_usage_info("basica", basica)["remaining"] == 0
+
+
+def test_recuperar_codigo_solo_manda_el_correo_y_su_llave(licenses, make):
+    assert _client(licenses, make).request_code_recovery("  Cliente@Example.COM ") is None
+    assert make.recuperaciones == [{
+        "v": 1, "action": "recuperar", "email": EMAIL,
+        "code_hash": "fsmail-" + hashlib.sha256(EMAIL.encode()).hexdigest(),
+    }]
+
+
+def test_recuperar_codigo_falla_si_el_servicio_no_lo_acepta(licenses, make, monkeypatch):
+    monkeypatch.setattr(make, "handle", lambda payload: {"ok": False, "error": "invalid"})
+    with pytest.raises(licenses.LicensingError):
+        _client(licenses, make).request_code_recovery(EMAIL)
+
+
+def test_precios_anuales(licenses):
+    anuales = {plan: precios["anual"] for plan, precios in licenses.PLAN_PRICING_COP.items()}
+    assert anuales == {"basica": 189000, "pro": 339000, "premium": 599000}

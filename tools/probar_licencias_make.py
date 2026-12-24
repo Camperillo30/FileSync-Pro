@@ -5,9 +5,12 @@ Qué hace, en orden:
    Make crea la licencia y te manda un correo con el código.
 2. Te pide ese código y lo canjea en un "equipo A" (debe salir bien y la firma debe verificar).
 3. Lo canjea en los "equipos B y C" (deben salir bien) y en un "equipo D" (debe rechazarse: máximo 3 equipos).
-4. Simula un SEGUNDO pago del mismo correo (renovación) y vuelve a consultar: la fecha debe avanzar y NO
+4. Simula un SEGUNDO pago del mismo correo (renovación) y vuelve a consultar: deben sumarse los meses y NO
    debe llegar un código nuevo.
-5. Imprime las llaves de prueba que quedan en el data store de Make para que las borres.
+5. Pide el reenvío del código ("Perdí mi código"): debe llegar un correo con el MISMO código.
+6. Imprime las llaves de prueba que quedan en el data store de Make para que las borres.
+
+Las variables pueden ir en el .env (una por línea, NOMBRE=valor) o en la terminal.
 
 Uso (PowerShell, desde la carpeta del proyecto):
 
@@ -29,12 +32,32 @@ import time
 import uuid
 from urllib import error, request
 
+
+
+def cargar_env():
+    """Lee el `.env` del proyecto, para no escribir las variables en cada terminal.
+    Lo que ya esté definido en la terminal tiene prioridad."""
+    ruta = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env")
+    if not os.path.exists(ruta):
+        return
+    with open(ruta, encoding="utf-8-sig") as archivo:
+        for linea in archivo:
+            clave, igual, valor = linea.strip().partition("=")
+            if igual and not clave.startswith("#"):
+                os.environ.setdefault(clave.strip(), valor.strip().strip("\"'"))
+
+
+cargar_env()
+
 # Las URL de los webhooks de Make NO se escriben aquí: el de pagos permite simular un pago,
 # así que debe quedarse fuera del repositorio. Defínelas en el .env o en la terminal.
 PAYMENT_HOOK = os.getenv("FILESYNC_PRO_PAYMENT_HOOK_URL", "")
 REDEEM_HOOK = os.getenv("FILESYNC_PRO_LICENSE_REDEEM_URL", "")
 # Identificadores de los enlaces de pago de Wompi (los mismos que usa el escenario de Make para elegir plan).
 PLAN_LINK_IDS = {"basica": "i8Erwh", "pro": "SYVQ0M", "premium": "HQB1kI"}
+# Un pago anual se reconoce por su enlace y su valor exacto (en centavos).
+ANNUAL_LINK_IDS = {"basica": "R8z8ja", "pro": "Hdki0Q", "premium": "lsN7bZ"}
+ANNUAL_AMOUNTS = {"basica": 18900000, "pro": 33900000, "premium": 59900000}
 
 
 def post_json(url, payload, timeout=40):
@@ -51,11 +74,11 @@ def post_json(url, payload, timeout=40):
         return exc.code, exc.read().decode("utf-8", "replace")
 
 
-def send_payment(email, plan, events_secret):
+def send_payment(email, plan, events_secret, anual=False):
     """Simula el webhook de Wompi de una transacción aprobada, firmado como lo exige Make."""
     tx_id = f"TEST-FS-{uuid.uuid4().hex[:10]}"
-    reference = f"{PLAN_LINK_IDS[plan]}-TEST-{uuid.uuid4().hex[:6]}"
-    status, amount, timestamp = "APPROVED", 1890000, int(time.time())
+    reference = f"{(ANNUAL_LINK_IDS if anual else PLAN_LINK_IDS)[plan]}-TEST-{uuid.uuid4().hex[:6]}"
+    status, amount, timestamp = "APPROVED", ANNUAL_AMOUNTS[plan] if anual else 1890000, int(time.time())
     checksum = hashlib.sha256(f"{tx_id}{status}{amount}{timestamp}{events_secret}".encode()).hexdigest()
     payload = {
         "event": "transaction.updated",
@@ -109,10 +132,11 @@ def redeem(email, code, machine, public_key):
 
 
 def main():
-    """Corre los pasos 1-5 descritos arriba, pidiendo el código por teclado."""
+    """Corre los pasos 1-6 descritos arriba, pidiendo el código por teclado."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--email", required=True, help="Correo tuyo donde Make enviará el código")
     parser.add_argument("--plan", choices=sorted(PLAN_LINK_IDS), default="basica")
+    parser.add_argument("--anual", action="store_true", help="Simula el pago anual en vez del mensual")
     args = parser.parse_args()
 
     events_secret = os.getenv("WOMPI_EVENTS_SECRET", "").strip()
@@ -126,7 +150,7 @@ def main():
     machine_a, machine_b, machine_c, machine_d = (letra * 8 + uuid.uuid4().hex for letra in "ABCD")
 
     print("1) Pago simulado (cliente nuevo)")
-    ref1 = send_payment(email, args.plan, events_secret)
+    ref1 = send_payment(email, args.plan, events_secret, args.anual)
     print("   Espera ~1 minuto y revisa tu correo (también spam): debe llegar 'Tu codigo de activacion de FileSync Pro'.")
     code = input("   Pega el código recibido: ").strip()
 
@@ -147,16 +171,23 @@ def main():
 
     print("4) Segundo pago del mismo correo (renovación)")
     time.sleep(2)
-    ref2 = send_payment(email, args.plan, events_secret)
+    ref2 = send_payment(email, args.plan, events_secret, args.anual)
     print("   Esperando 20 s a que Make procese...")
     time.sleep(20)
     data2, _ = redeem(email, code, machine_a, public_key)
     print("  ", {k: v for k, v in data2.items() if k not in ("sig", "rsa_sig", "token", "tsig")})
     assert data2.get("ok") and data2.get("firma_ok")
-    assert data2["created_at"] != first_created, "created_at debía avanzar tras el segundo pago"
+    assert data2["created_at"] == first_created, "Al renovar antes de vencer se conserva created_at"
+    assert int(data2["meses"]) == 2 * int(data["meses"]), "Los meses del segundo pago debían sumarse"
     print("   Debe haber llegado el correo 'Renovamos tu licencia de FileSync Pro' (y NINGÚN código nuevo).")
 
     email_key = hashlib.sha256(email.encode()).hexdigest()
+    print("5) Perdí mi código")
+    _, body = post_json(REDEEM_HOOK, {"v": 1, "action": "recuperar", "code_hash": f"fsmail-{email_key}", "email": email})
+    assert json.loads(body).get("recuperar") == "recibido", f"Make no aceptó el reenvío: {body[:200]}"
+    reenviado = input("   Espera el correo 'Tu código de FileSync Pro' y pega el código que trae: ").strip()
+    assert code_hash(email, reenviado) == chash, "El código reenviado debía ser el mismo"
+
     print("\nTODO OK. Llaves de prueba que quedaron en el data store 'CipherVault_codigos' (bórralas):")
     for key in (chash, f"fsmail-{email_key}", f"pay-{ref1}", f"pay-{ref2}"):
         print("  ", key)

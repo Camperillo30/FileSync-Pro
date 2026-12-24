@@ -144,10 +144,17 @@ class DialogosTema:
         tipo = icon if icon in cls._ICONOS else "question"
         return bool(cls._aviso(tipo, title, message, botones=(("Sí", True), ("No", False)), **opciones))
 
+    # Lo que devuelve `askstring` si se pulsa el botón de `accion_extra`.
+    ACCION_EXTRA = object()
+
     @classmethod
-    def askstring(cls, title=None, prompt=None, parent=None, initialvalue="", show=None, **_ignorado):
+    def askstring(
+        cls, title=None, prompt=None, parent=None, initialvalue="", show=None, accion_extra="", **_ignorado
+    ):
         """Pide un texto con botones "Aceptar" / "Cancelar". Devuelve el texto
-        escrito, o None si se cancela (igual que `simpledialog.askstring` de Tkinter)."""
+        escrito, o None si se cancela (igual que `simpledialog.askstring` de Tkinter).
+        Con `accion_extra` agrega a la izquierda un botón con ese texto; si se pulsa,
+        devuelve `DialogosTema.ACCION_EXTRA`."""
         parent, dialog, wrapper, paleta = cls._crear_ventana(title, parent)
         ttk.Label(
             wrapper, text=str(prompt or ""), wraplength=_fs(420), justify=tk.LEFT, font=(FONT_UI, _fs(10))
@@ -167,10 +174,18 @@ class DialogosTema:
         def cancelar():
             dialog.destroy()
 
+        def usar_accion_extra():
+            resultado["texto"] = cls.ACCION_EXTRA
+            dialog.destroy()
+
         ttk.Button(acciones, text="Cancelar", command=cancelar, style="Secondary.TButton").pack(side=tk.RIGHT)
         ttk.Button(acciones, text="Aceptar", command=aceptar, style="Primary.TButton").pack(
             side=tk.RIGHT, padx=(0, 8)
         )
+        if accion_extra:
+            ttk.Button(acciones, text=accion_extra, command=usar_accion_extra, style="Secondary.TButton").pack(
+                side=tk.LEFT, padx=(0, 24)
+            )
         dialog.protocol("WM_DELETE_WINDOW", cancelar)
         dialog.bind("<Return>", lambda _: aceptar())
         dialog.bind("<Escape>", lambda _: cancelar())
