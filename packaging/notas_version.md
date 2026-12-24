@@ -14,6 +14,10 @@ La versión de Mac es solo para Mac con Apple Silicon. ¿No sabes qué Mac tiene
 
 La app incluye una **demo gratis** de 24 horas. Para seguir usándola, compra una licencia desde el botón *Comprar licencia* dentro de la app.
 
+### Novedades de la 3.4.1
+
+- Ya puedes elegir el pago anual en *Comprar licencia*: en la 3.4.0 solo aparecía el mensual.
+
 ### Novedades de la 3.4
 
 - **Licencias anuales:** al comprar puedes elegir entre pago mensual y pago anual (365 días). Si renuevas antes de que venza, el tiempo nuevo se suma al que te queda.

@@ -1,5 +1,11 @@
 # Cambios
 
+## 3.4.1
+
+- Los instaladores incluyen los links de pago anual: los de la 3.4.0 salieron solo con los mensuales.
+- La publicación se detiene si al secret `FILESYNC_PRO_RUNTIME_CONFIG` le falta algún link mensual o anual.
+- `tools/diagnostico_licencia.py --secreto-github` toma los links de pago del `.env` y muestra cuáles van.
+
 ## 3.4.0
 
 - Licencias anuales: Básica $189.000, Pro $339.000 y Premium $599.000, por 365 días. «Comprar licencia» muestra el selector Mensual / Anual cuando hay links anuales configurados (`basica_anual`, `pro_anual`, `premium_anual`).

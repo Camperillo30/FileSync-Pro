@@ -47,6 +47,12 @@
                     faltan.append("FILESYNC_PRO_LICENSE_PUBLIC_KEY")
                 if faltan:
                     sys.exit("::error::Faltan claves en FILESYNC_PRO_RUNTIME_CONFIG: " + ", ".join(faltan))
+                # Sin un link, esa forma de pago no aparece en la app (pasó con los anuales en la 3.4.0).
+                links = config["WOMPI_SUBSCRIPTION_LINK_MAP"]
+                faltan_links = [p + s for p in ("basica", "pro", "premium") for s in ("", "_anual")
+                                if not (links.get(p + s) or (not s and links.get(p + "_mensual")))]
+                if faltan_links:
+                    sys.exit("::error::Faltan links de pago en WOMPI_SUBSCRIPTION_LINK_MAP del secret: " + ", ".join(faltan_links))
                 clave = str(config.get("FILESYNC_PRO_LICENSE_PUBLIC_KEY") or "")
                 if clave:
                     sys.path.insert(0, os.getcwd())

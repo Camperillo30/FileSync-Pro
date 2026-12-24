@@ -107,6 +107,14 @@ jobs:
             python -c "import os; from filesync_core.rsa_verify import load_public_key_pem; load_public_key_pem(os.environ['FILESYNC_PRO_LICENSE_PUBLIC_KEY'].replace('\\n', '\n')); print('Clave publica RSA valida')"
             if ($LASTEXITCODE -ne 0) { throw "FILESYNC_PRO_LICENSE_PUBLIC_KEY del secret no es valida. Pon solo el Base64 que muestra tools\diagnostico_licencia.py." }
           }
+          # Sin un link, esa forma de pago no aparece en la app (pasó con los anuales en la 3.4.0).
+          $links = $cfg.WOMPI_SUBSCRIPTION_LINK_MAP
+          $faltan = @()
+          foreach ($p in "basica", "pro", "premium") {
+            if (-not ($links.$p -or $links."${p}_mensual")) { $faltan += $p }
+            if (-not $links."${p}_anual") { $faltan += "${p}_anual" }
+          }
+          if ($faltan) { throw "Faltan links de pago en WOMPI_SUBSCRIPTION_LINK_MAP del secret: $($faltan -join ', ')" }
           $env:WOMPI_SUBSCRIPTION_LINK_MAP = ($cfg.WOMPI_SUBSCRIPTION_LINK_MAP | ConvertTo-Json -Compress)
           # El entorno que usa build.ps1, creado con el Python 3.13 de setup-python.
           python -m venv .venv313

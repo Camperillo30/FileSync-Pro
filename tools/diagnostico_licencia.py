@@ -113,6 +113,19 @@ def probar_apps_script(url: str) -> int:
     return 0 if data.get("ok") else 1
 
 
+def links_faltantes(links) -> list[str]:
+    """Licencias con precio en la app que no tienen su link de pago ("pro" y "pro_mensual" valen igual)."""
+    if not isinstance(links, dict):
+        links = {}
+    faltan = []
+    for plan, precios in O.PLAN_PRICING_COP.items():
+        for frecuencia in precios:
+            claves = [f"{plan}_{frecuencia}"] + ([plan] if frecuencia == "mensual" else [])
+            if not any(str(links.get(c) or "").startswith("https://") for c in claves):
+                faltan.append(claves[-1])
+    return faltan
+
+
 def secreto_github() -> int:
     """Deja desktop_runtime_config.json listo para el secret, con la clave de publica.pem."""
     archivo_clave = ROOT / "claves_licencia" / "publica.pem"
@@ -129,6 +142,15 @@ def secreto_github() -> int:
     if faltan:
         print("A desktop_runtime_config.json le faltan: " + ", ".join(faltan) + ". Ejecuta .\\build.ps1 para regenerarlo.")
         return 1
+    # Los links de pago salen del .env (lo carga Organizador.py): el archivo generado puede ser
+    # de una compilación anterior y no tener todavía los links nuevos.
+    if O.SUBSCRIPTION_LINK_MAP:
+        config["WOMPI_SUBSCRIPTION_LINK_MAP"] = dict(O.SUBSCRIPTION_LINK_MAP)
+    print("Links de pago incluidos: " + ", ".join(sorted(config["WOMPI_SUBSCRIPTION_LINK_MAP"])))
+    sin_link = links_faltantes(config["WOMPI_SUBSCRIPTION_LINK_MAP"])
+    if sin_link:
+        print("Faltan links de pago en WOMPI_SUBSCRIPTION_LINK_MAP del .env: " + ", ".join(sin_link))
+        return 1
     config["FILESYNC_PRO_LICENSE_PUBLIC_KEY"] = cuerpo
     # El secreto compartido de Make ya no existe: se quita si quedó de una configuración vieja.
     config.pop("FILESYNC_PRO_LICENSE_SIGNING_SECRET", None)
@@ -142,7 +164,7 @@ def secreto_github() -> int:
     original = json.loads(archivo_config.read_text(encoding="utf-8-sig"))
     if original != config:
         archivo_config.write_text(valor + "\n", encoding="utf-8")
-        print("Actualicé desktop_runtime_config.json: clave pública correcta y sin el secreto compartido viejo.")
+        print("Actualicé desktop_runtime_config.json: links de pago y clave pública correctos, y sin el secreto compartido viejo.")
     print(f"desktop_runtime_config.json está listo: {len(config)} claves, empieza con {{ y termina con }}.")
     print("\n1. Se abrirá en el Bloc de notas: Ctrl+A y luego Ctrl+C (copia TODO, desde la { hasta la }).")
     print("2. GitHub > Settings > Secrets and variables > Actions > FILESYNC_PRO_RUNTIME_CONFIG > Update")
