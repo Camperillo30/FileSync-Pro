@@ -6,7 +6,7 @@
 
 <p align="center">
   Aplicación de escritorio para <b>Windows y macOS</b> (Python + Tkinter) que organiza archivos automáticamente y lee facturas con OCR.<br>
-  Pensada para pymes, contadores y freelancers en Colombia. Se vende por suscripción mensual, con tres licencias: Básica, Pro y Premium.<br>
+  Pensada para pymes, contadores y freelancers en Colombia. Se vende por licencia mensual o anual, con tres opciones: Básica, Pro y Premium.<br>
   <a href="https://claude.ai/artifact/7Pc89QFJihBon8PRmTnSno">Sitio web</a>
 </p>
 
@@ -161,11 +161,11 @@ No distribuyas ni subas a git: `.env`, `desktop_runtime_config.json` ni `desktop
 
 Flujo de compra: la app abre el link de pago de **Wompi** de la licencia elegida. Wompi avisa a un escenario de **Make**, que verifica la firma del evento, genera un **código de activación aleatorio**, guarda solo su hash y lo envía por correo. El cliente pega el código en «Verificar licencia». La app lo canjea en otro webhook de Make, que registra el equipo que lo usa y devuelve la licencia **firmada**, y la app verifica esa firma. **Un código sirve en hasta 3 equipos.** Cada pago nuevo del mismo correo suma 30 días (o 365 si es anual) a los que queden, sin código nuevo. Si el cliente pierde el código, «Perdí mi código» se lo reenvía al correo de la compra.
 
-| Licencia | Precio mensual (COP) | Funciones | Usos al mes |
-| --- | --- | --- | --- |
-| Básica | $18.900 | Organización por categoría y por fecha, detección de recibos, extractor de facturas y modo oscuro | 3 |
-| Pro | $33.900 | Todo lo de Básica + duplicados con cuarentena, filtro por tipo de archivo y deshacer | 10 |
-| Premium | $59.900 | Todo lo de Pro + vigilar una carpeta + soporte prioritario directo | Ilimitados |
+| Licencia | Mensual (COP) | Anual (COP) | Funciones | Usos al mes |
+| --- | --- | --- | --- | --- |
+| Básica | $18.900 | $189.000 | Organización por categoría y por fecha, detección de recibos, extractor de facturas y modo oscuro | 3 |
+| Pro | $33.900 | $339.000 | Todo lo de Básica + duplicados con cuarentena, filtro por tipo de archivo y deshacer | 10 |
+| Premium | $59.900 | $599.000 | Todo lo de Pro + vigilar una carpeta + soporte prioritario directo | Ilimitados |
 
 Un uso es una organización completa o un lote de facturas procesado. Analizar un directorio y deshacer no gastan usos.
 

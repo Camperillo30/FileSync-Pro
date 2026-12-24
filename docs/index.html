@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>FileSync Pro</title>
+<meta name="claude:search" content="Sitio web de FileSync Pro, una app de escritorio para Windows y Mac que organiza archivos y lee facturas. Muestra las funciones, una guía con capturas, las descargas con demo gratis y los precios de las licencias Básica, Pro y Premium por mes o por año. Diseño negro y dorado.">
 <meta name="description" content="FileSync Pro: app de escritorio para Windows y Mac que organiza tus archivos y lee tus facturas.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -156,6 +157,10 @@ section + section { border-top: 1px solid var(--line); }
 .plan h3 { font-size: 20px; font-weight: 700; }
 .price { font-family: var(--f-display); font-weight: 700; font-size: 40px; color: var(--gold); font-variant-numeric: lining-nums tabular-nums; line-height: 1; }
 .per { color: var(--muted); font-size: 13px; margin-top: -4px; }
+.year { font-size: 15px; color: var(--text); padding-top: 10px; border-top: 1px solid var(--line); }
+.year b { color: var(--gold); font-size: 18px; font-variant-numeric: tabular-nums; }
+.plan.hl .year { color: var(--on-gold); border-color: rgba(20,18,12,.3); }
+.plan.hl .year b { color: var(--on-gold); }
 .uses { font-family: var(--f-mono); font-size: 13px; color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; justify-self: start; }
 .plan .desc { font-size: 15px; }
 .plan ul { padding-left: 18px; display: grid; gap: 6px; font-size: 14px; color: var(--muted); }
@@ -384,7 +389,7 @@ footer .wrap { padding-block: 22px; color: var(--muted); font-size: 13px; displa
         <p class="note">La demo termina con lo que llegue primero. Se usa una sola vez por equipo y necesita internet para arrancar.</p>
       </div>
       <div class="dl">
-        <h3>Descargas <span class="tag">v3.3.3</span></h3>
+        <h3>Descargas <span class="tag">v3.4.1</span></h3>
         <a class="row" href="https://filesync-descargas.sca-solutions.workers.dev/windows"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg><div><b>Windows 10 u 11</b><span>Instalador · FileSync-Pro-Setup.exe</span></div><i>→</i></a>
         <a class="row" href="https://filesync-descargas.sca-solutions.workers.dev/mac-apple-silicon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg><div><b>Mac con Apple Silicon</b><span>M1 o posterior · .dmg</span></div><i>→</i></a>
         <p class="note">La versión de Mac es solo para Mac con Apple Silicon (M1 o posterior); desde la 3.3.3 ya no hay versión para Mac con Intel. En Mac, si la primera vez no abre, ve a Ajustes del Sistema → Privacidad y seguridad → Abrir igualmente. En Windows, si aparece SmartScreen: Más información → Ejecutar de todas formas. ¿Dudas? Escríbenos al WhatsApp +57 305 413 9394 o a filesyncpro@gmail.com.</p>
@@ -495,13 +500,14 @@ footer .wrap { padding-block: 22px; color: var(--muted); font-size: 13px; displa
       <div class="head center">
         <span class="label outline">Licencias y precios</span>
         <h2>Elige tu licencia</h2>
-        <p class="lead">Pago mensual en pesos colombianos, sin permanencia.</p>
+        <p class="lead">Paga por mes o por año, en pesos colombianos. Los usos se renuevan cada mes en las dos opciones.</p>
       </div>
       <div class="plans">
         <article class="plan">
           <h3>Básica</h3>
           <div class="price">$18.900</div>
           <p class="per">COP / mes</p>
+          <p class="year">o <b>$189.000</b> COP / año</p>
           <span class="uses">3 usos al mes</span>
           <p class="desc">Para ordenar tus carpetas de vez en cuando.</p>
           <ul>
@@ -516,6 +522,7 @@ footer .wrap { padding-block: 22px; color: var(--muted); font-size: 13px; displa
           <h3>Pro</h3>
           <div class="price">$33.900</div>
           <p class="per">COP / mes</p>
+          <p class="year">o <b>$339.000</b> COP / año</p>
           <span class="uses">10 usos al mes</span>
           <p class="desc">Para quien organiza archivos todas las semanas.</p>
           <ul>
@@ -529,6 +536,7 @@ footer .wrap { padding-block: 22px; color: var(--muted); font-size: 13px; displa
           <h3>Premium</h3>
           <div class="price">$59.900</div>
           <p class="per">COP / mes</p>
+          <p class="year">o <b>$599.000</b> COP / año</p>
           <span class="uses">Usos ilimitados</span>
           <p class="desc">Para oficinas y contadores con mucho volumen.</p>
           <ul>
@@ -551,7 +559,7 @@ footer .wrap { padding-block: 22px; color: var(--muted); font-size: 13px; displa
         </table>
       </div>
       <div class="pay">
-        <p>Compras tu licencia desde la app, con PSE, Nequi o tarjeta a través de Wompi.</p>
+        <p>Compras tu licencia desde la app, con PSE, Nequi o tarjeta a través de Wompi. El código te llega al correo y sirve en hasta 3 equipos. Si renuevas antes de que venza, el tiempo nuevo se suma al que te queda.</p>
         <a class="btn solid" href="https://wa.me/573054139394">Escríbenos por WhatsApp</a>
       </div>
     </div>
@@ -579,7 +587,7 @@ footer .wrap { padding-block: 22px; color: var(--muted); font-size: 13px; displa
         <div class="stat"><div class="big">30</div><h3>Días en cuarentena</h3><p>Tiempo para recuperar un duplicado antes de que se borre.</p></div>
         <div class="stat"><div class="big">1</div><h3>Clic para deshacer</h3><p>Todo vuelve a donde estaba (Pro y Premium).</p></div>
       </div>
-      <p class="aside">Las licencias no tienen permanencia. Cancela cuando quieras, sin preguntas.</p>
+      <p class="aside">Las licencias no tienen permanencia ni se cobran solas: pagas otro mes u otro año solo si quieres seguir.</p>
     </div>
   </section>
 
