@@ -80,6 +80,7 @@ from filesync_core.platform_compat import (
 )
 # Clases y datos que antes vivían en este archivo; se reexportan aquí para que
 # todo el código y las pruebas que los importan desde `Organizador` sigan igual.
+from filesync_core import actualizador
 from filesync_core.almacenamiento import APP_NAME, LOGGER, get_app_storage_dir
 from filesync_core.extractor_facturas import InvoiceExtractor
 from filesync_core.organizador import MONTH_FOLDER_NAMES, ModernOrganizadorArchivos  # noqa: F401
@@ -402,10 +403,12 @@ def load_json_object_env(name: str):
 
 # --- Constantes globales de la app (nombre, planes, precios, regex, etc.) ---
 
-APP_VERSION = "3.4.1"
+APP_VERSION = "3.5.0"
 # Publicaciones de la app (para el aviso de versión nueva). La API pública de
 # GitHub permite 60 consultas por hora sin cuenta; la app consulta una vez al día.
 GITHUB_REPO = "Camperillo30/FileSync-Pro"
+# Instalador que descarga el botón «Actualizar ahora» (nombre fijo, ver release.yml).
+INSTALADOR_WINDOWS = "FileSync-Pro-Setup.exe"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=5"
 # Página web de FileSync Pro: a ella lleva el aviso de versión nueva (#demo = sección de descargas).
 WEB_DESCARGAS_URL = "https://claude.ai/artifact/7Pc89QFJihBon8PRmTnSno#demo"
@@ -684,6 +687,11 @@ class ModernOrganizadorGUI(tk.Tk):
         self._tutorial_step_index = 0
         self._tutorial_target_style = None
         self._license_bar = None
+        self._header = None
+        self._barra_version = None
+        self._texto_version = None
+        self._btn_actualizar = None
+        self._instalador_listo = None
         self._license_label = None
         self._btn_demo = None
         self._btn_como_usar = None
@@ -719,6 +727,7 @@ class ModernOrganizadorGUI(tk.Tk):
         # propio hilo), solo que no retrasan la aparición de la ventana.
         self.after(100, self._procesar_cola_ui)
         self.after(5000, self._buscar_actualizacion)
+        self._en_segundo_plano(actualizador.limpiar_restos, lambda _r: None)
         self.after(700, self._mostrar_avisos_licencia)
         self.after(1200, lambda: self._sincronizar_licencia_silenciosa(forzar_intento=True))
         self.after(1400, self._ofrecer_reanudar_proceso)
@@ -1611,6 +1620,9 @@ class ModernOrganizadorGUI(tk.Tk):
             self._right_scroll_canvas.configure(background=paleta["bg_app"])
         if self._license_bar is not None:
             self._license_bar.configure(bg=paleta["bg_header"])
+        if self._barra_version is not None:
+            self._barra_version.configure(bg=paleta["bg_header"])
+            self._texto_version.configure(bg=paleta["bg_header"], fg=paleta["fg_header"])
         if self._license_label is not None:
             self._license_label.configure(bg=paleta["bg_header"], fg=paleta["fg_header"])
         if getattr(self, "texto_log", None) is not None:
@@ -1701,6 +1713,7 @@ class ModernOrganizadorGUI(tk.Tk):
         paleta = self._paleta()
         wrapper = ttk.Frame(parent)
         wrapper.pack(fill=tk.X)
+        self._header = wrapper
 
         title_frame = ttk.Frame(wrapper)
         title_frame.pack(fill=tk.X)
@@ -5011,8 +5024,106 @@ class ModernOrganizadorGUI(tk.Tk):
                 self._version_nueva = resultado[1]
                 self.log(f"Hay una versión nueva de FileSync Pro ({resultado[1]}).", "exito")
                 self.log_enlace("Descárgala en la página de FileSync Pro (clic aquí)", WEB_DESCARGAS_URL)
+                if actualizador.puede_actualizarse():
+                    self._mostrar_barra_version(resultado[1])
 
         self._en_segundo_plano(trabajo, listo, lambda exc: LOGGER.info("No se pudo buscar actualizaciones: %s", exc))
+
+    # --- «Actualizar ahora» (Windows, ver filesync_core/actualizador.py) -----------------------
+    def _mostrar_barra_version(self, version):
+        """Franja bajo la cabecera con el botón que descarga e instala la versión nueva."""
+        if self._barra_version is not None:
+            return
+        paleta = self._paleta()
+        barra = tk.Frame(self._header, bg=paleta["bg_header"], padx=16, pady=10)
+        barra.pack(fill=tk.X, pady=(8, 0))
+        self._barra_version = barra
+        self._btn_actualizar = ttk.Button(
+            barra, text="Actualizar ahora", command=self.actualizar_app, style="Accent.TButton"
+        )
+        self._btn_actualizar.pack(side=tk.RIGHT, padx=(12, 0))
+        self._texto_version = tk.Label(
+            barra,
+            text=f"FileSync Pro {version.lstrip('vV')} ya está disponible. Conservas tu licencia y tus ajustes.",
+            bg=paleta["bg_header"], fg=paleta["fg_header"], font=(FONT_UI, _fs(10)), anchor=tk.W, justify=tk.LEFT,
+        )
+        self._texto_version.pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+    def _app_ocupada(self):
+        """True si hay una organización, un escaneo, una lectura de facturas o un deshacer en curso
+        (todos deshabilitan los botones principales mientras trabajan)."""
+        return (
+            self._run_in_progress
+            or self.__dict__.get("_escaneo_en_curso", False)
+            or any(boton.instate(["disabled"]) for boton in self._buttons[:1])
+        )
+
+    def actualizar_app(self):
+        """Descarga la versión nueva en segundo plano y, cuando está lista, ofrece instalarla."""
+        if self._instalador_listo is not None:
+            self._instalar_actualizacion()
+            return
+        self._btn_actualizar.state(["disabled"])
+        self._btn_actualizar.configure(text="Descargando…")
+
+        def avance(porcentaje):
+            self._post_ui(lambda: self._btn_actualizar.configure(text=f"Descargando… {porcentaje} %"))
+
+        def trabajo():
+            inst = actualizador.buscar_instalador(GITHUB_REPO, INSTALADOR_WINDOWS, APP_VERSION)
+            return inst, actualizador.descargar(inst, INSTALADOR_WINDOWS, avance)
+
+        def listo(resultado):
+            self._instalador_listo = resultado
+            self._btn_actualizar.configure(text="Instalar y reiniciar")
+            self._btn_actualizar.state(["!disabled"])
+            self._instalar_actualizacion()
+
+        self._en_segundo_plano(trabajo, listo, self._fallo_actualizacion)
+
+    def _fallo_actualizacion(self, exc):
+        self._instalador_listo = None
+        self._btn_actualizar.configure(text="Actualizar ahora")
+        self._btn_actualizar.state(["!disabled"])
+        motivo = str(exc) if isinstance(exc, actualizador.ErrorActualizacion) else (
+            "No se pudo descargar la actualización. Revisa tu conexión a internet."
+        )
+        self.log(motivo, "advertencia")
+        if DialogosTema.askyesno("Actualizar", f"{motivo}\n\n¿Quieres abrir la página de descargas?"):
+            webbrowser.open(WEB_DESCARGAS_URL)
+
+    def _instalar_actualizacion(self):
+        """Pregunta, lanza el instalador y cierra la app (el instalador la vuelve a abrir)."""
+        inst, ruta = self._instalador_listo
+        if self._app_ocupada():
+            DialogosTema.showinfo(
+                "Actualizar",
+                "La versión nueva ya está descargada. Cuando termine el proceso en curso, "
+                "pulsa «Instalar y reiniciar».",
+            )
+            return
+        aviso = "\n\nLa vigilancia de carpeta se detendrá; actívala de nuevo al volver." if self.__dict__.get("_vigilancia_activa") else ""
+        if not DialogosTema.askyesno(
+            "Actualizar",
+            f"FileSync Pro {inst.version} está lista. La app se cerrará, se actualizará y volverá a abrirse "
+            f"sola en unos segundos.{aviso}\n\n¿Actualizar ahora?",
+        ):
+            return
+        # Con el diálogo abierto la vigilancia pudo empezar a mover archivos.
+        if self._app_ocupada():
+            self._instalar_actualizacion()
+            return
+        try:
+            actualizador.lanzar_instalador(ruta, inst.sha256)
+        except (OSError, actualizador.ErrorActualizacion) as exc:
+            LOGGER.exception("No se pudo abrir el instalador de la actualización")
+            self._fallo_actualizacion(
+                exc if isinstance(exc, actualizador.ErrorActualizacion)
+                else actualizador.ErrorActualizacion("No se pudo abrir el instalador de la actualización.")
+            )
+            return
+        LOGGER.info("Actualizando a la versión %s", inst.version)
+        self.destroy()
 
     def _cambiar_estado_botones(self, estado):
         """Habilita/deshabilita todos los botones principales a la vez

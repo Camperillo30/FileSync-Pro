@@ -42,7 +42,7 @@ FileSync Pro todavía no tiene firma de código, así que SmartScreen muestra es
 - **Historial.** Las 5 últimas organizaciones quedan guardadas y cualquiera se puede deshacer.
 - **Vigilar una carpeta** (Premium). Organiza sola, cada minuto, lo que llega a Descargas u otra carpeta, esperando a que cada archivo termine de descargarse.
 - **Operaciones seguras.** No deja organizar carpetas del sistema, de programas, la carpeta de usuario completa ni sus propios datos. Si una carpeta ya está organizada, no toca lo que ya está en su sitio. Escribe en el diario cada movimiento antes de hacerlo, así que reanudar y deshacer funcionan incluso después de un apagón. Un archivo con problemas no detiene la organización. Deshacer conserva las copias que modificaste y se puede reintentar.
-- **Aviso de versión nueva**, una vez al día, consultando la lista pública de versiones en GitHub.
+- **Aviso de versión nueva**, una vez al día, consultando la lista pública de versiones en GitHub. En Windows, el botón **Actualizar ahora** la descarga, comprueba su SHA-256, la instala sobre la anterior y vuelve a abrir la app.
 - **Opcional:** borra las carpetas que quedan vacías en el origen, aunque nunca borra archivos.
 - **Modo oscuro** que se aplica a toda la ventana sin reiniciar y se recuerda.
 - **Atajos:** Ctrl/⌘+O (origen), Ctrl/⌘+D (destino), F5 (organizar) y F1 (tutorial guiado).

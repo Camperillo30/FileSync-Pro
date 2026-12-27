@@ -1,5 +1,11 @@
 # Cambios
 
+## 3.5.0
+
+- Windows: botón «Actualizar ahora». Descarga el instalador publicado, comprueba su SHA-256, reemplaza la versión anterior y vuelve a abrir la app (`filesync_core/actualizador.py`). No interrumpe una organización en curso. En Mac sigue el enlace a la página.
+- El instalador acepta `/ESPERAR=pid,pid` y `/REABRIR=1`; sin ellos se comporta igual que antes.
+- CI: `probar-actualizacion.yml` prueba una actualización completa en Windows.
+
 ## 3.4.1
 
 - Los instaladores incluyen los links de pago anual: los de la 3.4.0 salieron solo con los mensuales.

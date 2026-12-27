@@ -1,0 +1,31 @@
+# Prueba real de «Actualizar ahora» en Windows: instala una versión, la actualiza desde la app y
+# comprueba que la nueva la reemplaza y se abre sola. Gratis en repositorios públicos.
+name: Probar actualización
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "filesync_core/actualizador.py"
+      - "installer/**"
+      - "tests/probar_actualizacion_windows.py"
+      - ".github/workflows/probar-actualizacion.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: choco install innosetup -y --no-progress
+      - run: python -m pip install -r requirements-desktop.txt pyinstaller
+      - run: python tests/probar_actualizacion_windows.py

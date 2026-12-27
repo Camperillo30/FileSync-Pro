@@ -14,6 +14,11 @@ La versión de Mac es solo para Mac con Apple Silicon. ¿No sabes qué Mac tiene
 
 La app incluye una **demo gratis** de 24 horas. Para seguir usándola, compra una licencia desde el botón *Comprar licencia* dentro de la app.
 
+### Novedades de la 3.5
+
+- **Actualizar con un clic (Windows):** cuando salga una versión nueva verás el botón *Actualizar ahora*. La app la descarga, comprueba que sea auténtica, se actualiza y se vuelve a abrir sola. Conservas tu licencia y tus ajustes.
+- Si vienes de una versión anterior, instala esta por última vez con el instalador, encima de la que ya tienes.
+
 ### Novedades de la 3.4.1
 
 - Ya puedes elegir el pago anual en *Comprar licencia*: en la 3.4.0 solo aparecía el mensual.

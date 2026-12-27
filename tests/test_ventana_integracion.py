@@ -367,3 +367,56 @@ def test_perdi_mi_codigo_lo_pide_y_vuelve_al_dialogo(app, monkeypatch):
     ventana._verificar_suscripcion_pendiente("cliente@example.com", "")
     assert pedidos == ["cliente@example.com"]
     assert next(respuestas, "fin") == "fin"
+
+
+# --- «Actualizar ahora» ---
+
+
+def _con_version_nueva(app, monkeypatch, tmp_path):
+    act = app.O.actualizador
+    inst = act.Instalador("9.0.0", "https://example.invalid", "0" * 64, 10)
+    monkeypatch.setattr(act, "buscar_instalador", lambda *a: inst)
+    monkeypatch.setattr(act, "descargar", lambda i, nombre, avance: (avance(50), tmp_path / nombre)[1])
+    lanzados = []
+    monkeypatch.setattr(act, "lanzar_instalador", lambda ruta, sha: lanzados.append((ruta, sha)))
+    cerrada = []
+    monkeypatch.setattr(app, "destroy", lambda: cerrada.append(True))
+    app._mostrar_barra_version("v9.0.0")
+    app.update()
+    assert app._barra_version.winfo_ismapped()
+    return inst, lanzados, cerrada
+
+
+def test_actualizar_ahora_descarga_instala_y_cierra(app, monkeypatch, tmp_path):
+    inst, lanzados, cerrada = _con_version_nueva(app, monkeypatch, tmp_path)
+    app._btn_actualizar.invoke()
+    assert _esperar(app, lambda: bool(cerrada))
+    assert lanzados == [(tmp_path / "FileSync-Pro-Setup.exe", inst.sha256)]
+    monkeypatch.undo()
+
+
+def test_actualizar_no_cierra_con_una_organizacion_en_curso(app, monkeypatch, tmp_path):
+    _inst, lanzados, cerrada = _con_version_nueva(app, monkeypatch, tmp_path)
+    app._run_in_progress = True
+    app._btn_actualizar.invoke()
+    assert _esperar(app, lambda: any(d[0] == "showinfo" for d in app.dialogos))
+    assert not lanzados and not cerrada
+    app._run_in_progress = False
+    app._btn_actualizar.invoke()  # ya descargada: ahora sí instala
+    assert lanzados and cerrada
+    monkeypatch.undo()
+
+
+def test_si_la_actualizacion_falla_la_app_sigue_abierta(app, monkeypatch, tmp_path):
+    _inst, lanzados, cerrada = _con_version_nueva(app, monkeypatch, tmp_path)
+    abiertos = []
+    monkeypatch.setattr(app.O.webbrowser, "open", abiertos.append)
+
+    def sin_red(*a):
+        raise OSError("sin conexión")
+
+    monkeypatch.setattr(app.O.actualizador, "buscar_instalador", sin_red)
+    app._btn_actualizar.invoke()
+    assert _esperar(app, lambda: bool(abiertos))
+    assert not lanzados and not cerrada and not app._btn_actualizar.instate(["disabled"])
+    monkeypatch.undo()
